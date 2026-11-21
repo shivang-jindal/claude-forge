@@ -9,6 +9,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Nothing yet.
 
+## [0.3.0] - 2026-11-21
+
+### Added
+
+- **Hard budget enforcement** (`src/core/budget.ts`) — token and dollar ceilings that
+  stop the engine from *starting* new steps once breached, with a remaining-budget
+  snapshot. `forge run --max-cost <usd> --max-tokens <n>`.
+- **Prompt templating** (`src/core/prompt.ts`) — `{{var}}`, dot paths, `{{var | fallback}}`
+  and required `{{!var}}` placeholders, resolved from run inputs and upstream step
+  outputs. Unknown placeholders stay visible rather than silently becoming empty.
+- **Response cache** (`src/core/cache.ts`) — content-addressed, TTL-aware, LRU-bounded
+  cache with a `CachedProvider` wrapper. `forge run --cache` reports hit/miss stats.
+- **Zero-dependency tracing** (`src/core/trace.ts`) — OpenTelemetry-style spans attached
+  to the existing hook runtime. `forge run --trace` prints a span tree.
+- **Jittered retries** (`src/core/retry.ts`) — decorrelated backoff with a cap and a
+  `shouldRetry` error filter, so a fleet of workers doesn't retry in lockstep.
+- **Detailed workflow validation** (`src/config/validate.ts`) — errors *and* warnings
+  with paths, cycle paths, duplicate ids, dangling deps, and unknown fields.
+  New command: `forge validate <workflow.json>` (exit 1 on errors).
+- **Eval diff** (`src/eval/diff.ts`) — per-case improved/regressed deltas between two
+  saved eval results. New command: `forge eval-diff before.json after.json`.
+- **Eighteen new tests** covering all of the above, including engine integration for
+  budget stops, template rendering, and retry vetoes.
+
+### Fixed
+
+- The CLI could not read files written by Windows PowerShell's `>` redirect (UTF-16LE
+  with a BOM), so `forge eval --json > out.json` could not be fed back into
+  `forge eval-diff out.json`. All CLI file reads now auto-detect UTF-8/UTF-16 BOMs.
+
+### Documentation / currency
+
+- Verified against the current Node release schedule: **Node 24 "Krypton" is LTS**,
+  Node 26 is the newest LTS, and Node 27 has entered Alpha with an annual release
+  cycle. The documented minimum remains Node 24 (the version actually verified).
+- `everything-claude-code` is at 6,723 GitHub stars but its last push was January 2026
+  — the comparison in the README remains accurate: a large static library, not a runtime.
+
 ## [0.2.0] - 2026-10-20
 
 ### Added

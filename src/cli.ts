@@ -30,6 +30,11 @@ import { loadHookConfigs, registerHookConfigs } from "./core/hookconfig.ts";
 import { analyzeDag, toAscii, toMermaid } from "./orchestration/graph.ts";
 import { compare } from "./eval/compare.ts";
 import { clusterBySimilarity } from "./learning/cluster.ts";
+import { BudgetGuard } from "./core/budget.ts";
+import { Tracer } from "./core/trace.ts";
+import { CachedProvider, ResponseCache } from "./core/cache.ts";
+import { validateWorkflowDetailed, formatReport } from "./config/validate.ts";
+import { diffEvals } from "./eval/diff.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
@@ -42,13 +47,30 @@ function die(msg: string): never {
   process.exit(1);
 }
 
+/**
+ * Read a text file with automatic BOM detection.
+ *
+ * Windows PowerShell's `>` redirect writes UTF-16LE, which means
+ * `forge eval --json > out.json` produces a UTF-16 file. Feeding that back
+ * into `forge eval-diff out.json` must work, so every CLI file read goes
+ * through here. UTF-8 (with or without BOM), UTF-16LE and UTF-16BE are all
+ * accepted; a plain UTF-8 BOM is stripped.
+ */
+function readTextFile(path: string): string {
+  const buf = readFileSync(path);
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return buf.toString("utf16le").replace(/^\uFEFF/, "");
+  }
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    return buf.swap16().toString("utf16le").replace(/^\uFEFF/, "");
+  }
+  return buf.toString("utf8").replace(/^\uFEFF/, "");
+}
+
 function readJson<T>(path: string): T {
   if (!existsSync(path)) die(`file not found: ${path}`);
   try {
-    // Strip a UTF-8 BOM: Windows tools (PowerShell's Out-File, older editors)
-    // write one, and JSON.parse rejects it.
-    const raw = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
-    return JSON.parse(raw) as T;
+    return JSON.parse(readTextFile(path)) as T;
   } catch (e) {
     die(`could not parse ${path}: ${(e as Error).message}`);
   }
@@ -68,6 +90,8 @@ Commands:
   run <workflow.json>            Run a declarative workflow (retries, parallelism, budgets)
   eval <dataset.json>            Score an agent over a dataset → pass@1 / pass@k + regressions
   compare <dataset.json>         A/B two agents with a bootstrap significance test
+  validate <workflow.json>       Detailed workflow diagnostics (errors + warnings)
+  eval-diff <before> <after>     Compare two saved eval results case by case
   agent <name> <task...>         Run one agent on a task
   skill list|approve <id>|reject <id>   Manage learned skill proposals
   learn <log.jsonl>              Extract reusable patterns from a session log
@@ -83,6 +107,10 @@ Commands:
 Common flags:
   --provider mock|anthropic      LLM provider (default: mock)
   --config <dir>                 Config directory (default: ./configs)
+  --trace                        Print a span trace after a run
+  --cache                        Cache identical provider responses
+  --max-cost <usd>               Hard dollar ceiling for a run
+  --max-tokens <n>               Hard token ceiling for a run
   --help                         Show this help
 `;
 
@@ -118,6 +146,10 @@ async function main(): Promise<void> {
       return cmdHooks(rest);
     case "compare":
       return cmdCompare(rest);
+    case "validate":
+      return cmdValidate(rest);
+    case "eval-diff":
+      return cmdEvalDiff(rest);
     case "config":
       return cmdConfig(rest);
     case "ci":
@@ -228,6 +260,10 @@ function cmdRun(args: string[]): void {
       config: { type: "string", default: "configs" },
       resume: { type: "boolean", default: false },
       checkpoint: { type: "boolean", default: false },
+      trace: { type: "boolean", default: false },
+      cache: { type: "boolean", default: false },
+      "max-cost": { type: "string" },
+      "max-tokens": { type: "string" },
       json: { type: "boolean", default: false },
     },
     allowPositionals: true,
@@ -236,7 +272,18 @@ function cmdRun(args: string[]): void {
   if (!file) die("run requires a workflow file: forge run workflows/example-feature.json");
 
   const wf = readJson<WorkflowDef>(file);
-  const provider = pickProvider(values.provider ?? "mock");
+  let provider = pickProvider(values.provider ?? "mock");
+  if (values.cache) {
+    provider = new CachedProvider(provider, new ResponseCache());
+    process.stdout.write(`  ◇ response cache enabled\n`);
+  }
+
+  const budgetLimits = {
+    maxCostUsd: values["max-cost"] !== undefined ? Number(values["max-cost"]) : undefined,
+    maxTokens: values["max-tokens"] !== undefined ? Number(values["max-tokens"]) : undefined,
+  };
+  const budgetGuard = new BudgetGuard(budgetLimits);
+  const tracer = new Tracer();
 
   const inputs: Record<string, unknown> = {};
   for (const kv of values.input ?? []) {
@@ -257,6 +304,7 @@ function cmdRun(args: string[]): void {
   const hooks = new Hooks();
   guardWithPolicy(hooks, new PolicyEngine());
   registerHookConfigs(hooks, loadHookConfigs(join(cfgDir, "hooks")));
+  if (values.trace) tracer.attach(hooks);
 
   // Resume support: seed already-completed steps from the latest checkpoint.
   const cpStore = new CheckpointStore(join(process.cwd(), STATE_DIR, "checkpoints"));
@@ -277,6 +325,7 @@ function cmdRun(args: string[]): void {
     agents,
     hooks,
     resumeFrom,
+    budgetGuard,
     onEvent: (e) => {
       if (values.json) return;
       if (e.type === "step:start") process.stdout.write(`  ▸ ${e.stepId}\n`);
@@ -320,6 +369,23 @@ function cmdRun(args: string[]): void {
       process.stdout.write(`  ${mark} ${s.id.padEnd(14)} ${s.status}${s.attempts > 1 ? ` ×${s.attempts}` : ""}${s.error ? ` — ${s.error.slice(0, 60)}` : ""}\n`);
     }
     process.stdout.write(`tokens ${formatTokens(res.totalInputTokens + res.totalOutputTokens)} · cost ${formatUsd(res.totalCostUsd)}\n`);
+
+    const snap = budgetGuard.snapshot();
+    if (snap.exceeded) {
+      process.stdout.write(`\n⛔ budget stop: ${budgetGuard.reason}\n`);
+    } else if (snap.remainingUsd !== null || snap.remainingTokens !== null) {
+      process.stdout.write(
+        `budget remaining: ${snap.remainingTokens === null ? "∞" : formatTokens(snap.remainingTokens)} tokens · ` +
+        `${snap.remainingUsd === null ? "∞" : formatUsd(snap.remainingUsd)}\n`,
+      );
+    }
+    if (values.trace) {
+      process.stdout.write(`\n===== trace =====\n${tracer.toText()}\n`);
+    }
+    if (values.cache && provider instanceof CachedProvider) {
+      const s = provider.cacheStats;
+      process.stdout.write(`cache: ${s.hits} hit(s) / ${s.misses} miss(es) · hit rate ${(s.hitRate * 100).toFixed(0)}%\n`);
+    }
   });
 }
 
@@ -340,7 +406,7 @@ function cmdEval(args: string[]): void {
   const file = positionals[0];
   if (!file) die("eval requires a dataset file: forge eval evals/feature.dataset.json");
 
-  const dataset = parseDataset(readFileSync(file, "utf8"));
+  const dataset = parseDataset(readTextFile(file));
   const provider = pickProvider(values.provider ?? "mock");
   const trials = Math.max(1, parseInt(values.trials ?? "3", 10) || 3);
   const graders = values.graders ? values.graders.split(",").map((s) => s.trim()) : ["contains"];
@@ -464,7 +530,7 @@ function cmdLearn(args: string[]): void {
   const file = positionals[0];
   if (!file) die("learn requires a session log: forge learn examples/session-log.jsonl");
 
-  const events = parseJsonl(readFileSync(file, "utf8"));
+  const events = parseJsonl(readTextFile(file));
   const min = Math.max(1, parseInt(values.min ?? "2", 10) || 2);
   const candidates = extract(events, { minCount: min });
 
@@ -550,7 +616,7 @@ async function cmdCi(args: string[]): Promise<void> {
 
   for (const e of evals) {
     const datasetPath = resolve(e.dataset);
-    const dataset = parseDataset(readFileSync(datasetPath, "utf8"));
+    const dataset = parseDataset(readTextFile(datasetPath));
     const trials = Math.max(1, e.trials ?? 3);
     const graders = e.graders ?? ["contains"];
 
@@ -796,6 +862,38 @@ function cmdHooks(args: string[]): void {
   }
 }
 
+function cmdValidate(args: string[]): void {
+  const { positionals } = parseArgs({ args, allowPositionals: true });
+  const file = positionals[0];
+  if (!file) die("validate requires a workflow file: forge validate workflows/example-feature.json");
+  const wf = readJson<WorkflowDef>(file);
+  const report = validateWorkflowDetailed(wf);
+  process.stdout.write(`\nValidation: ${file}\n\n${formatReport(report)}\n`);
+  process.exit(report.ok ? 0 : 1);
+}
+
+function cmdEvalDiff(args: string[]): void {
+  const { positionals } = parseArgs({ args, allowPositionals: true });
+  const [beforeFile, afterFile] = positionals;
+  if (!beforeFile || !afterFile) {
+    die("eval-diff requires two saved eval results: forge eval-diff before.json after.json");
+  }
+  const before = readJson<Parameters<typeof diffEvals>[0]>(beforeFile);
+  const after = readJson<Parameters<typeof diffEvals>[1]>(afterFile);
+  const d = diffEvals(before, after);
+
+  process.stdout.write(`\nEval diff: ${beforeFile} -> ${afterFile}\n\n${d.summary}\n\n`);
+  process.stdout.write(`Improved (${d.improved.length})\n`);
+  for (const c of d.improved.slice(0, 20)) {
+    process.stdout.write(`  + ${c.id.padEnd(20)} ${c.before.toFixed(2)} -> ${c.after.toFixed(2)}\n`);
+  }
+  process.stdout.write(`\nRegressed (${d.regressed.length})\n`);
+  for (const c of d.regressed.slice(0, 20)) {
+    process.stdout.write(`  - ${c.id.padEnd(20)} ${c.before.toFixed(2)} -> ${c.after.toFixed(2)}\n`);
+  }
+  process.exit(d.regressed.length > 0 ? 1 : 0);
+}
+
 async function cmdCompare(args: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args,
@@ -816,7 +914,7 @@ async function cmdCompare(args: string[]): Promise<void> {
   const agentB = values["agent-b"];
   if (!agentA || !agentB) die("compare needs --agent-a and --agent-b");
 
-  const dataset = parseDataset(readFileSync(file, "utf8"));
+  const dataset = parseDataset(readTextFile(file));
   const provider = pickProvider(values.provider ?? "mock");
   const trials = Math.max(1, parseInt(values.trials ?? "3", 10) || 3);
   const graders = values.graders ? values.graders.split(",").map((s) => s.trim()) : ["contains"];

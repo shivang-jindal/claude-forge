@@ -1,6 +1,6 @@
 {
   "name": "claude-forge-cli",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Config-as-code orchestration engine for AI agents. Declarative DAG workflows, executable evals with pass@k, enforceable guardrails, hooks, and a self-improving loop. Zero dependencies.",
   "type": "module",
   "license": "MIT",

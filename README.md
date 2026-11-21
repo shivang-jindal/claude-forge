@@ -39,6 +39,13 @@ The configs are still here — agents, skills, commands, rules in [`configs/`](.
 forge runs TypeScript directly on Node 24+ (native type stripping; no build step). There is
 nothing to compile and nothing to install.
 
+> **Verified environment (2026-11-21):** Node **24 "Krypton" is LTS** and is what this
+> project is tested against (v24.20.0). Node **26 "Lithium" is the newest LTS** and Node
+> 27 is in Alpha with a new annual release cycle — every major from 27 onward becomes
+> LTS after its Current phase. forge needs no flags on any of these: it uses only
+> erasable TypeScript syntax. The minimum stays at 24 because that is what was
+> actually verified — nothing lower is claimed.
+
 ```bash
 # Option A — clone and run it (no install at all)
 git clone https://github.com/shivang-jindal/claude-forge.git
@@ -353,6 +360,120 @@ max parallelism: 1
 
 Plus a Mermaid flowchart you can paste into a PR.
 
+### 💰 Hard budgets — a ceiling that actually stops the run
+
+Auto-compaction keeps a conversation inside its window, but it cannot stop you
+spending. `BudgetGuard` is a **hard stop**: once tokens or dollars cross the
+limit, the engine stops *starting* new steps and records why they were skipped.
+
+```bash
+forge run workflows/example-feature.json --max-cost 0.50 --max-tokens 10000
+```
+
+```
+budget remaining: 9.4k tokens · $0.50
+```
+
+Breach the cap and you get `⛔ budget stop: cost budget exceeded (…)` and the
+remaining steps are skipped. The guard also supports per-step limits and is
+testable with an injected usage record — no real money required.
+
+### {{placeholders}} — prompts that use their inputs
+
+Steps can reference run inputs and upstream step outputs directly. Dot paths,
+fallbacks, and required variables are supported:
+
+```ts
+{ id: "review", needs: ["draft"], prompt: "Review {{draft}} in {{lang || 'en'}}" }
+{ id: "deploy", prompt: "Ship {{!input.artifact}}" }  // throws if missing
+```
+
+Unknown placeholders are left **visible** in the output instead of silently
+becoming an empty string — a typo shows up as `{{misspelled}}`. An optional
+`renderStrict()` throws on any unresolved variable, and `placeholders()`
+lists them without rendering.
+
+### ⚡ Response cache — don't pay twice for the same prompt
+
+```bash
+forge run workflows/example-feature.json --cache
+```
+
+Identical (model + system + messages + parameters) requests share a response.
+The cache is content-addressed (SHA-256), LRU-bounded, and TTL-aware. The
+CLI reports `cache: 1 hit(s) / 3 miss(es) · hit rate 25%`. It is also available
+as a `CachedProvider` wrapper around *any* `LLMProvider`, so it works with
+Anthropic, OpenAI, Ollama, and the mock alike.
+
+### 📡 Tracing — see where the time went
+
+```bash
+forge run workflows/example-feature.json --trace
+```
+
+```
+✔ run                    3426ms
+  ✔ step:plan                 1ms
+  ✔ step:implement            0ms
+  ✔ step:review               0ms
+
+4 spans · 4 ok · 0 errors · 3427ms total
+```
+
+`Tracer` records OpenTelemetry-style spans through the existing hook runtime —
+no SDK, no dependency. `toJson()` emits an archive-friendly trace; `toText()`
+is the human-readable version above.
+
+### 🎲 Jittered retries & error-aware retry vetoes
+
+Fixed backoff makes a fleet of failing workers retry in lockstep and hammer
+the provider. A per-step `retryPolicy` adds bounded full jitter, an exponential
+cap, and a `shouldRetry(error)` predicate so an unrecoverable `401` stops
+immediately instead of burning five attempts:
+
+```ts
+{
+  id: "call-api", retries: 5,
+  retryPolicy: { baseMs: 1000, maxMs: 8000, jitter: 0.25,
+                 shouldRetry: (e) => !String(e).includes("401") },
+}
+```
+
+### ✅ Validate a workflow before you run it
+
+```bash
+forge validate workflows/example-feature.json
+```
+
+```
+  WARN    steps(review)            no other step depends on this one — its output is unused
+
+0 error(s), 1 warning(s) — runnable
+```
+
+Reports duplicate ids, dangling or cyclic dependencies (**with the actual cycle
+path**), steps that can never produce output, suspicious retry counts, and
+unknown fields — with exact `steps[3].timeoutMs`-style paths. Exit code 1 on
+errors makes it CI-friendly.
+
+### 🔬 Eval diff — which cases actually changed?
+
+A single pass@1 number hides which questions got better or worse:
+
+```bash
+forge eval --json > before.json   # change a prompt
+forge eval --json > after.json
+forge eval-diff before.json after.json
+```
+
+```
+pass@1: 0.750 -> 1.000 (+0.250)
+cases: 2 improved, 0 regressed, 2 unchanged
+```
+
+It exits 1 if *any* case regressed, so it can gate a prompt change in CI.
+Both files may be UTF-8 or UTF-16 — PowerShell's `>` redirect works.
+
 ### 📚 A much larger config library
 
 **52 bundled plugins** — 18 agents, 12 skills, 13 commands, 9 rules — covering
@@ -380,16 +501,23 @@ src/
     memory.ts     Persistent typed memory with keyword/recency retrieval.
     ratelimit.ts  Token bucket + circuit breaker (injectable clock).
     checkpoint.ts Checkpoint store for run resume.
+    budget.ts     Hard token/dollar ceilings that stop new work once breached.
+    prompt.ts     {{var}} templating with dot paths, fallbacks and required vars.
+    cache.ts      Content-addressed provider cache (SHA-256, TTL, LRU) + wrapper.
+    trace.ts      Zero-dependency OpenTelemetry-style spans via the hook runtime.
+    retry.ts      Jittered backoff with a cap and a shouldRetry error filter.
   config/
     frontmatter.ts  Minimal YAML-frontmatter parser for the markdown config library.
     loader.ts       Loads configs/agents|skills|commands|rules into typed plugins.
     registry.ts     Plugin registry with activation + dependency ordering.
+    validate.ts     Detailed workflow report — errors, warnings, cycle paths.
   eval/
     graders.ts    12 pluggable graders (exact/contains/regex/test-command/llm-judge/
                   contains-all/not-contains/similarity/json-valid/json-path/schema/custom).
     harness.ts    Runs an agent over a dataset, k trials → pass@k, checkpoint or continuous.
     metrics.ts    pass@k math + regression detection against a stored baseline.
     compare.ts    A/B comparison with a bootstrap confidence interval.
+    diff.ts       Per-case improved/regressed deltas between two eval results.
   orchestration/
     fanout.ts     Bounded-concurrency map with isolated errors + preserved order.
     worktrees.ts  Create/clean isolated git worktrees for parallel runs.
@@ -404,6 +532,7 @@ src/
   cli.ts          `forge` command dispatcher (node:util parseArgs — no deps).
 scripts/
   rename.ts      One-command project rename (repo, npm package, CLI binary, state dir).
+  publish.mjs    Publish helper — runs the gate first, then asks for your npm OTP.
 configs/          The bundled, editable config library (agents, skills, commands, rules, hooks).
 workflows/        Example declarative workflow DAGs.
 evals/            Eval datasets (+ README explaining what each one proves).
@@ -537,6 +666,25 @@ No smoke and mirrors. Here's exactly what's real and what's a demonstration:
 - **Checkpoint/resume restores step *outputs*, not external state.** If a step changed
   something outside the workflow (a deployed service, a file another system reads), resuming
   will not undo that.
+- **The budget guard counts what the provider reported.** It cannot know about spend
+  incurred outside a step (a background job, another process, a streaming call that was
+  abandoned). It is a ceiling on *tracked* usage, not a billing lock.
+- **Prompt templating is not a template engine.** No loops, no conditionals, no code
+  execution. A prompt that needs control flow should be a `prompt(ctx)` function — the
+  templating syntax is for simple variable substitution only.
+- **The response cache keys on the *request*, not on world state.** Two identical
+  prompts asked at different times get the same answer until the TTL expires. A step
+  whose result depends on mutable external state should set `cache` off or use a
+  unique input.
+- **Tracing adds spans at hook boundaries, not inside a provider.** You see how long a
+  step took, not how much of that was model latency vs. local work. Providers do not
+  report their own sub-spans.
+- **Jitter is full jitter around a computed delay**, not a guarantee against thundering
+  herd — it reduces correlation but a fleet with identical seeds would still align.
+  Inject a different RNG per worker if you need that.
+- **`eval-diff` compares pass *rates*, not statistical significance.** For significance,
+  use `forge compare`, which bootstraps a confidence interval. A one-case improvement
+  in `eval-diff` is a signal to investigate, not proof of a change.
 
 If something here says it does X, there's a test that runs X.
 

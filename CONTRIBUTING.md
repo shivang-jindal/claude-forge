@@ -151,6 +151,13 @@ to align on design, then ship it with tests.
 | Add a dataset | `evals/*.dataset.json` (+ a line in `evals/README.md`) |
 | Wire a new CLI verb | `src/cli.ts` (add to `USAGE` **and** the `switch`) |
 | Add a workflow | `workflows/*.json` |
+| Add a hard spend/token limit | `src/core/budget.ts` |
+| Extend `{{var}}` templating | `src/core/prompt.ts` |
+| Add caching | `src/core/cache.ts` |
+| Add tracing / observability | `src/core/trace.ts` (hooks-based) |
+| Change retry timing | `src/core/retry.ts` |
+| Add a workflow diagnostic | `src/config/validate.ts` |
+| Add an eval comparison view | `src/eval/diff.ts` |
 
 ## Frontmatter gotcha
 

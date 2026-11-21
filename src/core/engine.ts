@@ -14,6 +14,11 @@ import type { LLMProvider } from "./llm.ts";
 import { log } from "./logger.ts";
 import type { Hooks } from "./hooks.ts";
 import type { TokenBucket, CircuitBreaker } from "./ratelimit.ts";
+import type { BudgetGuard } from "./budget.ts";
+import type { Tracer } from "./trace.ts";
+import type { RetryPolicy } from "./retry.ts";
+import { delayFor, policyFromRetries } from "./retry.ts";
+import { renderTemplate } from "./prompt.ts";
 
 export type StepStatus =
   | "pending"
@@ -44,6 +49,8 @@ export interface StepDef {
   needs?: string[];
   /** Additional attempts after the first. Default 0. */
   retries?: number;
+  /** Per-step retry policy (jitter, cap, error filter). Overrides retry timing. */
+  retryPolicy?: RetryPolicy;
   timeoutMs?: number;
   /** Per-step resident-context ceiling (tokens). Overrides workflow budget. */
   maxInputTokens?: number;
@@ -102,6 +109,10 @@ export interface EngineOptions {
   breaker?: CircuitBreaker;
   /** Pre-completed step results (from a checkpoint) — these steps are skipped. */
   resumeFrom?: Record<string, StepResult>;
+  /** Hard token/dollar ceiling. Steps that would breach it are skipped. */
+  budgetGuard?: BudgetGuard;
+  /** Span tracer — records the run and each step. */
+  tracer?: Tracer;
   /** Called for each engine event (for CLIs / tracing). */
   onEvent?: (e: EngineEvent) => void;
 }
@@ -237,6 +248,13 @@ export class Engine {
         .then((result) => {
           state.set(step.id, result);
           inflight.delete(step.id);
+          // Feed real usage back into the hard budget so the scheduler can
+          // stop before the NEXT step starts.
+          this.opts.budgetGuard?.record({
+            inputTokens: result.inputTokens ?? 0,
+            outputTokens: result.outputTokens ?? 0,
+            costUsd: result.costUsd ?? 0,
+          });
           if (result.status === "failed" || result.status === "timeout") {
             runFailed = true;
           }
@@ -270,6 +288,12 @@ export class Engine {
       for (const step of wf.steps) {
         if (started.has(step.id)) continue;
         if (inflight.size >= concurrency) break;
+        // Hard budget stop: do not START new work once a limit is breached.
+        if (this.opts.budgetGuard?.exceeded) {
+          started.add(step.id);
+          skipStep(step.id, this.opts.budgetGuard.reason ?? "budget exhausted");
+          continue;
+        }
         const unres = unresolved.get(step.id)!;
         if (unres.size > 0) continue;
 
@@ -391,7 +415,7 @@ export class Engine {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       st.attempts = attempt;
       if (attempt > 1) {
-        const backoff = Math.min(1000 * 2 ** (attempt - 2), 8000);
+        const backoff = delayFor(attempt - 1, policyFromRetries(retries, step.retryPolicy));
         emit({ type: "step:retry", stepId: step.id, attempt, message: lastError });
         await this.opts.hooks?.trigger({
           phase: "step:retry",
@@ -432,6 +456,10 @@ export class Engine {
           });
           return st;
         }
+        // A policy can veto retries for errors that will never recover
+        // (e.g. a 401 auth failure). Stop immediately in that case.
+        const shouldRetry = policyFromRetries(retries, step.retryPolicy).shouldRetry;
+        if (shouldRetry && !shouldRetry(err)) break;
       }
     }
 
@@ -469,8 +497,10 @@ export class Engine {
           this.opts.breaker?.recordSuccess();
           return { text, inputTokens: 0, outputTokens: 0, costUsd: 0 };
         }
-        const prompt =
+        const rawPrompt =
           typeof step.prompt === "function" ? step.prompt(ctx) : (step.prompt ?? "");
+        // {{var}} placeholders resolve from run inputs and upstream outputs.
+        const prompt = renderTemplate(rawPrompt, { ...ctx.inputs, ...ctx.outputs }).text;
         const cm = new ContextManager({
           maxTokens: step.maxInputTokens ?? wf.budget?.maxTokens ?? 200_000,
           compactionThreshold: 0.85,
