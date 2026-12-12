@@ -112,5 +112,5 @@ export class LearningLoop {
 
 function firstLine(body: string): string {
   const line = body.split("\n").find((l) => l.trim() && !l.startsWith("#"));
-  return (line ?? "Auto-extracted forge skill").replace(/^>\s*/, "").slice(0, 120);
+  return (line ?? "Auto-extracted anvil skill").replace(/^>\s*/, "").slice(0, 120);
 }

@@ -1,38 +1,44 @@
 {
-  "name": "claude-forge-cli",
+  "name": "@shivang-jindal/anvil",
   "version": "0.3.0",
   "description": "Config-as-code orchestration engine for AI agents. Declarative DAG workflows, executable evals with pass@k, enforceable guardrails, hooks, and a self-improving loop. Zero dependencies.",
   "type": "module",
   "license": "MIT",
   "bin": {
-    "forge": "./bin/forge.js",
-    "claude-forge": "./bin/forge.js"
+    "anvil": "./bin/anvil.js"
   },
   "files": [
     "bin/",
     "src/",
+    "web/",
     "configs/",
     "workflows/",
     "evals/",
     "examples/",
-    "forge.config.json",
+    "anvil.config.json",
     "README.md",
     "CHANGELOG.md",
+    "ARCHITECTURE.md",
+    "BENCHMARKS.md",
+    "MIGRATION.md",
+    "RELEASE.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "CODE_OF_CONDUCT.md",
     "LICENSE"
   ],
+  "dependencies": {},
   "engines": {
     "node": ">=24.0.0"
   },
   "scripts": {
-    "forge": "node src/cli.ts",
     "test": "node --test tests/*.test.ts",
-    "test:unit": "node --test tests/engine.test.ts tests/context.test.ts tests/eval.test.ts tests/fanout.test.ts tests/learning.test.ts tests/config.test.ts tests/orchestration.test.ts tests/providers.test.ts tests/capabilities.test.ts tests/readme.test.ts",
+    "test:unit": "node --test tests/engine.test.ts tests/context.test.ts tests/eval.test.ts tests/fanout.test.ts tests/learning.test.ts tests/config.test.ts tests/orchestration.test.ts tests/providers.test.ts tests/readme.test.ts",
     "ci": "node src/cli.ts ci",
-    "prepublishOnly": "node src/cli.ts ci"
+    "prepublishOnly": "node src/cli.ts ci",
+    "anvil": "node src/cli.ts"
   },
   "keywords": [
-    "claude",
-    "claude-code",
     "ai-agents",
     "agent-orchestration",
     "orchestration",
@@ -52,15 +58,17 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/shivang-jindal/claude-forge.git"
+    "url": "git+https://github.com/shivang-jindal/anvil.git"
   },
-  "homepage": "https://github.com/shivang-jindal/claude-forge#readme",
+  "homepage": "https://github.com/shivang-jindal/anvil#readme",
   "bugs": {
-    "url": "https://github.com/shivang-jindal/claude-forge/issues"
+    "url": "https://github.com/shivang-jindal/anvil/issues"
   },
   "publishConfig": {
     "access": "public"
   },
-  "dependencies": {},
-  "devDependencies": {}
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
+  }
 }

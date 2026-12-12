@@ -19,12 +19,16 @@ import type { Tracer } from "./trace.ts";
 import type { RetryPolicy } from "./retry.ts";
 import { delayFor, policyFromRetries } from "./retry.ts";
 import { renderTemplate } from "./prompt.ts";
+import { CancelledError, abortableSleep, assertNotAborted } from "./cancel.ts";
+import { ProvenanceCollector, sha256 } from "./provenance.ts";
+import { hashWorkflow } from "./checkpoint.ts";
 
 export type StepStatus =
   | "pending"
   | "running"
   | "success"
   | "failed"
+  | "partial"
   | "skipped"
   | "timeout";
 
@@ -80,6 +84,10 @@ export interface StepResult {
   inputTokens?: number;
   outputTokens?: number;
   costUsd?: number;
+  /** SHA-256 of the rendered prompt (for provenance). */
+  promptHash?: string;
+  /** SHA-256 of the visible inputs (upstream outputs + run inputs). */
+  inputHash?: string;
 }
 
 export interface RunResult {
@@ -113,6 +121,10 @@ export interface EngineOptions {
   budgetGuard?: BudgetGuard;
   /** Span tracer — records the run and each step. */
   tracer?: Tracer;
+  /** Cancellation signal. A cancelled step is recorded as skipped, not lost. */
+  signal?: AbortSignal;
+  /** Collects an auditable provenance record for the run. */
+  provenance?: ProvenanceCollector;
   /** Called for each engine event (for CLIs / tracing). */
   onEvent?: (e: EngineEvent) => void;
 }
@@ -172,8 +184,6 @@ export function validateWorkflow(wf: WorkflowDef): void {
   }
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
 export class Engine {
   private readonly opts: EngineOptions;
   constructor(opts: EngineOptions = {}) {
@@ -219,6 +229,15 @@ export class Engine {
     let runFailed = false;
     const runId = `run-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
 
+    this.opts.provenance?.begin({
+      runId,
+      wf,
+      workflowHash: hashWorkflow(wf),
+      provider: this.opts.provider?.name ?? "none",
+      model: this.opts.model ?? "default",
+      inputs,
+    });
+
     emit({ type: "run:start", message: wf.name });
     await this.opts.hooks?.trigger({ phase: "run:start", runId, data: { workflow: wf.name } });
 
@@ -248,6 +267,7 @@ export class Engine {
         .then((result) => {
           state.set(step.id, result);
           inflight.delete(step.id);
+          this.opts.provenance?.recordStep(step, result, result.promptHash ?? "", result.inputHash ?? "");
           // Feed real usage back into the hard budget so the scheduler can
           // stop before the NEXT step starts.
           this.opts.budgetGuard?.record({
@@ -288,6 +308,11 @@ export class Engine {
       for (const step of wf.steps) {
         if (started.has(step.id)) continue;
         if (inflight.size >= concurrency) break;
+        if (this.opts.signal?.aborted) {
+          started.add(step.id);
+          skipStep(step.id, "cancelled");
+          continue;
+        }
         // Hard budget stop: do not START new work once a limit is breached.
         if (this.opts.budgetGuard?.exceeded) {
           started.add(step.id);
@@ -357,6 +382,13 @@ export class Engine {
     const outputs: Record<string, string> = {};
     for (const s of steps) outputs[s.id] = s.output;
 
+    this.opts.provenance?.finish(status, {
+      input: totals.input,
+      output: totals.output,
+      cost: totals.cost,
+      durationMs: Date.now() - t0,
+    });
+
     const result: RunResult = {
       workflow: wf.name,
       status,
@@ -423,15 +455,29 @@ export class Engine {
           stepId: step.id,
           data: { attempt, error: lastError },
         });
-        await sleep(backoff);
+        try {
+          await abortableSleep(backoff, this.opts.signal);
+        } catch (err) {
+          if (err instanceof CancelledError) {
+            st.status = "skipped";
+            st.error = "cancelled during retry backoff";
+            st.durationMs = Date.now() - t0;
+            emit({ type: "step:skip", stepId: step.id, message: st.error });
+            return st;
+          }
+          throw err;
+        }
       }
       try {
+        assertNotAborted(this.opts.signal);
         const output = await this.runOnce(step, ctxForAttempt(attempt), wf, emit);
         st.output = output.text;
         st.status = "success";
         st.inputTokens = output.inputTokens;
         st.outputTokens = output.outputTokens;
         st.costUsd = output.costUsd;
+        st.promptHash = output.promptHash;
+        st.inputHash = output.inputHash;
         st.durationMs = Date.now() - t0;
         emit({ type: "step:end", stepId: step.id, status: "success", ms: st.durationMs });
         await this.opts.hooks?.trigger({
@@ -443,6 +489,13 @@ export class Engine {
         return st;
       } catch (err) {
         lastError = err instanceof Error ? err.message : String(err);
+        if (err instanceof CancelledError) {
+          st.status = "skipped";
+          st.error = lastError;
+          st.durationMs = Date.now() - t0;
+          emit({ type: "step:skip", stepId: step.id, message: lastError });
+          return st;
+        }
         if (err instanceof TimeoutError) {
           st.status = "timeout";
           st.error = lastError;
@@ -481,8 +534,8 @@ export class Engine {
     ctx: StepContext,
     wf: WorkflowDef,
     emit: (e: EngineEvent) => void,
-  ): Promise<{ text: string; inputTokens: number; outputTokens: number; costUsd: number }> {
-    const exec = async (): Promise<{ text: string; inputTokens: number; outputTokens: number; costUsd: number }> => {
+  ): Promise<{ text: string; inputTokens: number; outputTokens: number; costUsd: number; promptHash: string; inputHash: string }> {
+    const exec = async (): Promise<{ text: string; inputTokens: number; outputTokens: number; costUsd: number; promptHash: string; inputHash: string }> => {
       // Rate limiting + circuit breaking wrap every unit of work.
       if (this.opts.limiter) await this.opts.limiter.waitFor(1, 30_000);
       if (this.opts.breaker && !this.opts.breaker.allow()) {
@@ -495,12 +548,15 @@ export class Engine {
         if (step.run) {
           const text = await step.run(ctx);
           this.opts.breaker?.recordSuccess();
-          return { text, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+          return { text, inputTokens: 0, outputTokens: 0, costUsd: 0, promptHash: "", inputHash: "" };
         }
         const rawPrompt =
           typeof step.prompt === "function" ? step.prompt(ctx) : (step.prompt ?? "");
         // {{var}} placeholders resolve from run inputs and upstream outputs.
-        const prompt = renderTemplate(rawPrompt, { ...ctx.inputs, ...ctx.outputs }).text;
+        const visibleInputs = { ...ctx.inputs, ...ctx.outputs };
+        const prompt = renderTemplate(rawPrompt, visibleInputs).text;
+        const promptHash = sha256(prompt);
+        const inputHash = sha256(visibleInputs);
         const cm = new ContextManager({
           maxTokens: step.maxInputTokens ?? wf.budget?.maxTokens ?? 200_000,
           compactionThreshold: 0.85,
@@ -512,7 +568,7 @@ export class Engine {
         const text = await cm.complete(prompt, system ? { system } : {});
         this.opts.breaker?.recordSuccess();
         const u = cm.usage();
-        return { text, inputTokens: u.inputTokens, outputTokens: u.outputTokens, costUsd: u.costUsd };
+        return { text, inputTokens: u.inputTokens, outputTokens: u.outputTokens, costUsd: u.costUsd, promptHash, inputHash };
       } catch (err) {
         this.opts.breaker?.recordFailure();
         throw err;

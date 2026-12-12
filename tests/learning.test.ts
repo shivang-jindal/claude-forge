@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { extract } from "../src/learning/extractor.ts";
 import { LearningLoop } from "../src/learning/proposal.ts";
-import { parseJsonl, signature } from "../src/learning/logformat.ts";
+import { parseJsonl, signature, type LogEvent } from "../src/learning/logformat.ts";
 import { Store } from "../src/core/store.ts";
 
 test("signature normalizes paths, urls, numbers, and time", () => {
@@ -15,7 +15,7 @@ test("signature normalizes paths, urls, numbers, and time", () => {
 });
 
 test("extractor finds repeated user corrections", () => {
-  const events = [
+  const events: LogEvent[] = [
     { type: "message", role: "user", content: "remove the console.log statements" },
     { type: "message", role: "assistant", content: "done" },
     { type: "message", role: "user", content: "remove the console.log statements" },
@@ -28,7 +28,7 @@ test("extractor finds repeated user corrections", () => {
 });
 
 test("extractor detects self-corrections and repeated commands", () => {
-  const events = [
+  const events: LogEvent[] = [
     { type: "message", role: "assistant", content: "Actually, let me redo that function." },
     { type: "message", role: "assistant", content: "Actually, let me redo that function." },
     { type: "tool_use", tool: "bash", input: { command: "git status" } },
@@ -43,7 +43,7 @@ test("extractor detects self-corrections and repeated commands", () => {
 });
 
 test("extractor detects lint fix-loops", () => {
-  const events = [
+  const events: LogEvent[] = [
     { type: "tool_use", tool: "ruff", input: { command: "ruff check ." } },
     { type: "tool_use", tool: "ruff", input: { command: "ruff check ." } },
   ];
@@ -62,9 +62,9 @@ test("parseJsonl skips malformed lines", () => {
 });
 
 test("LearningLoop: ingest creates proposals; approve installs to disk; reject is remembered", () => {
-  const store = new Store(mkdtempSync(join(tmpdir(), "forge-loop-store-a-")));
+  const store = new Store(mkdtempSync(join(tmpdir(), "anvil-loop-store-a-")));
   const loop = new LearningLoop(store);
-  const events = [
+  const events: LogEvent[] = [
     { type: "message", role: "user", content: "prefer immutability over mutation everywhere" },
     { type: "message", role: "user", content: "prefer immutability over mutation everywhere" },
   ];
@@ -81,7 +81,7 @@ test("LearningLoop: ingest creates proposals; approve installs to disk; reject i
   assert.equal(second.created.length, 0);
 
   // Approve → installed + written to disk.
-  const skillsDir = mkdtempSync(join(tmpdir(), "forge-skills-"));
+  const skillsDir = mkdtempSync(join(tmpdir(), "anvil-skills-"));
   const installed = loop.approve(id, { skillsDir });
   assert.equal(installed.status, "installed");
   assert.ok(existsSync(join(skillsDir, installed.name, "SKILL.md")));
@@ -94,9 +94,9 @@ test("LearningLoop: ingest creates proposals; approve installs to disk; reject i
 });
 
 test("LearningLoop: rejected proposals are not re-proposed", () => {
-  const store = new Store(mkdtempSync(join(tmpdir(), "forge-loop-store-b-")));
+  const store = new Store(mkdtempSync(join(tmpdir(), "anvil-loop-store-b-")));
   const loop = new LearningLoop(store);
-  const events = [
+  const events: LogEvent[] = [
     { type: "message", role: "user", content: "always rename variables to tmp2 for temps" },
     { type: "message", role: "user", content: "always rename variables to tmp2 for temps" },
   ];

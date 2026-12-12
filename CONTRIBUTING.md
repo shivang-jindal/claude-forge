@@ -1,6 +1,6 @@
-# Contributing to claude-forge
+# Contributing to anvil
 
-Thanks for helping make forge better. The goal: a **model-agnostic, zero-dependency**
+Thanks for helping make anvil better. The goal: a **model-agnostic, zero-dependency**
 orchestration engine that static config toolkits can't match. Contributions that add a
 provider, a grader, an agent/skill, or a capability are all welcome.
 
@@ -41,7 +41,7 @@ node scripts/rename.ts <repo-name> \
 
 It rewrites every file that mentions the old name (word-boundary aware, so
 words like "forget" are never mangled), updates `package.json` structurally,
-renames `forge.config.json` and the CI workflow, and leaves the `configs/`
+renames `anvil.config.json` and the CI workflow, and leaves the `configs/`
 agent-and-skill library alone. Then re-run the test suite and `node src/cli.ts ci`
 to confirm nothing broke.
 
@@ -70,7 +70,7 @@ publish and just creates the release.
 
 | Path | When | Setup |
 |---|---|---|
-| **Trusted Publishing (OIDC)** | Every release after the first | npmjs.com → your package → Settings → Trusted Publisher → GitHub Actions. Fill in: org/user `shivang-jindal`, repo `claude-forge`, workflow `release.yml`. **No token needed at all.** |
+| **Trusted Publishing (OIDC)** | Every release after the first | npmjs.com → your package → Settings → Trusted Publisher → GitHub Actions. Fill in: org/user `shivang-jindal`, repo `anvil`, workflow `release.yml`. **No token needed at all.** |
 | **`NPM_TOKEN` secret** | The first publish | Create a token at npmjs.com/settings/access-tokens, add it as a repo secret. |
 
 Note that npm **cannot** use OIDC for a package's very first publish — the Trusted
@@ -78,11 +78,7 @@ Publisher settings page does not exist until the package is on the registry
 ([npm/cli#8544](https://github.com/npm/cli/issues/8544)). So the first publish is manual
 (`node scripts/publish.mjs`), and everything after it can be fully automated.
 
-**The npm package name is `claude-forge-cli`, not `claude-forge`.** The unscoped
-`claude-forge` name on npm is already taken by an unrelated project, and the GitHub
-repository name and the npm package name do not have to match. If you publish under your
-own scope instead, change `name` in `package.json` to `@yourhandle/claude-forge` and update
-the `repository` / `homepage` / `bugs` URLs to match your fork.
+The npm package name is `@shivang-jindal/anvil`. The scope matches the maintainer's`r`nGitHub handle. If you fork this project, change `name` in `package.json` to your own`r`nscope and update the repository, homepage, bugs, workflow, and release documentation`r`nreferences together.
 
 ## Ways to contribute
 
@@ -125,8 +121,8 @@ config-driven hook, drop a JSON file in `configs/hooks/`:
 ```
 
 `phases` must be valid hook phases (see the list in the README). The command
-gets `FORGE_PHASE`, `FORGE_RUN_ID`, `FORGE_STEP_ID`, `FORGE_TOOL`, `FORGE_DATA`
-and `FORGE_DATA_OUTPUT` in its environment. Exit non-zero blocks the step.
+gets `ANVIL_PHASE`, `ANVIL_RUN_ID`, `ANVIL_STEP_ID`, `ANVIL_TOOL`, `ANVIL_DATA`
+and `ANVIL_DATA_OUTPUT` in its environment. Exit non-zero blocks the step.
 
 ### 5. Add a policy rule
 Add a rule to `PolicyEngine.defaults()` in `src/core/policy.ts`, or construct a
@@ -170,7 +166,7 @@ string). Quote a value if you need to force a literal string.
 - Keep them focused; one idea per PR.
 - Describe **what**, **why**, and **how you tested it**.
 - Make sure `npm test` and `node src/cli.ts ci` pass locally.
-- No secrets, API keys, machine-specific paths, or committed `.forge/` state.
+- No secrets, API keys, machine-specific paths, or committed `.anvil/` state.
 
 ## Code style
 

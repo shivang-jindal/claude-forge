@@ -1,7 +1,7 @@
 /**
  * LLM provider abstraction.
  *
- * Every forge capability is written against `LLMProvider`, so swapping the real
+ * Every anvil capability is written against `LLMProvider`, so swapping the real
  * Anthropic API for OpenAI, a local Ollama model, or a deterministic mock
  * (CI/tests) is a one-file change. All HTTP providers accept an injectable
  * `fetchFn` so they can be unit-tested offline. The Mock provider needs no
@@ -317,6 +317,8 @@ export type ProviderKind = "mock" | "anthropic" | "openai" | "ollama";
  */
 export function makeProvider(kind: string, model?: string): LLMProvider {
   switch (kind) {
+    case "mock":
+      return new MockProvider();
     case "anthropic": {
       const key = process.env.ANTHROPIC_API_KEY;
       if (!key) throw new Error("provider 'anthropic' needs ANTHROPIC_API_KEY. Export it or use --provider mock|ollama.");
@@ -337,6 +339,8 @@ export function makeProvider(kind: string, model?: string): LLMProvider {
       return p;
     }
     default:
-      return new MockProvider();
+      // A typo must fail loudly. Returning a mock here would fabricate results
+      // that look real to a caller who asked for a real provider.
+      throw new Error(`unknown provider '${kind}' (expected mock|anthropic|openai|ollama)`);
   }
 }

@@ -7,13 +7,13 @@
  * {
  *   "name": "no-secrets",
  *   "phases": ["step:end"],
- *   "command": "node -e \"if(/PRIVATE KEY/.test(process.env.FORGE_DATA_OUTPUT||''))process.exit(1)\"",
+ *   "command": "node -e \"if(/PRIVATE KEY/.test(process.env.ANVIL_DATA_OUTPUT||''))process.exit(1)\"",
  *   "blockOnFail": true
  * }
  * ```
  *
- * The command runs with `FORGE_PHASE`, `FORGE_RUN_ID`, `FORGE_STEP_ID`,
- * `FORGE_TOOL`, `FORGE_DATA` (JSON) and `FORGE_DATA_OUTPUT` in the
+ * The command runs with `ANVIL_PHASE`, `ANVIL_RUN_ID`, `ANVIL_STEP_ID`,
+ * `ANVIL_TOOL`, `ANVIL_DATA` (JSON) and `ANVIL_DATA_OUTPUT` in the
  * environment. Exit code 0 = allow; non-zero blocks the step (when
  * `blockOnFail` is true).
  *
@@ -27,6 +27,7 @@ import { promisify } from "node:util";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HookPhase, Hooks, HookEvent } from "./hooks.ts";
+import { redactSecrets } from "./redact.ts";
 
 const execAsync = promisify(exec);
 
@@ -88,25 +89,25 @@ export function registerHookConfigs(hooks: Hooks, configs: HookConfig[]): void {
         const data = event.data ?? {};
         const env: Record<string, string> = {
           ...(process.env as Record<string, string>),
-          FORGE_PHASE: event.phase,
-          FORGE_RUN_ID: event.runId ?? "",
-          FORGE_STEP_ID: event.stepId ?? "",
-          FORGE_TOOL: event.tool ?? "",
-          FORGE_DATA: JSON.stringify(data),
+          ANVIL_PHASE: event.phase,
+          ANVIL_RUN_ID: event.runId ?? "",
+          ANVIL_STEP_ID: event.stepId ?? "",
+          ANVIL_TOOL: event.tool ?? "",
+          ANVIL_DATA: JSON.stringify(data),
         };
-        if (typeof data.output === "string") env.FORGE_DATA_OUTPUT = data.output;
+        if (typeof data.output === "string") env.ANVIL_DATA_OUTPUT = data.output;
         try {
           const res = await execAsync(cfg.command, { timeout: cfg.timeoutMs ?? 30_000, env });
           // Surface the hook's own output — a hook that runs silently is a
           // hook nobody can debug.
-          if (res.stdout) process.stdout.write(res.stdout);
-          if (res.stderr) process.stderr.write(res.stderr);
+          if (res.stdout) process.stdout.write(redactSecrets(res.stdout).text);
+          if (res.stderr) process.stderr.write(redactSecrets(res.stderr).text);
           return undefined;
         } catch (err) {
           const e = err as { stdout?: string; stderr?: string; message?: string };
-          if (e.stdout) process.stdout.write(e.stdout);
-          if (e.stderr) process.stderr.write(e.stderr);
-          const detail = (e.stderr || e.message || "hook command failed").slice(0, 200);
+          if (e.stdout) process.stdout.write(redactSecrets(e.stdout).text);
+          if (e.stderr) process.stderr.write(redactSecrets(e.stderr).text);
+          const detail = redactSecrets((e.stderr || e.message || "hook command failed").slice(0, 200)).text;
           if (cfg.blockOnFail) {
             return { block: true, reason: `hook '${cfg.name}' failed: ${detail}` };
           }

@@ -1,7 +1,7 @@
 /**
  * Token estimation + per-model pricing.
  *
- * We ship a fast heuristic (chars/4) so forge works offline with zero deps, and
+ * We ship a fast heuristic (chars/4) so anvil works offline with zero deps, and
  * allow a pluggable real counter (e.g. tiktoken) to be injected for exactness.
  */
 

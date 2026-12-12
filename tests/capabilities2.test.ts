@@ -286,13 +286,13 @@ test("diff: surfaces the exact cases that improved and regressed", () => {
 });
 
 test("cli: eval-diff accepts UTF-16LE JSON (PowerShell '>' redirect output)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "forge-bom-"));
+  const dir = mkdtempSync(join(tmpdir(), "anvil-bom-"));
   const file = join(dir, "result.json");
   const data = {
     passAt1: 1,
     cases: [{ id: "a", trials: [{ passed: true }, { passed: true }] }],
   };
-  // Exactly what Windows PowerShell 5.1 writes for `forge eval --json > file`.
+  // Exactly what Windows PowerShell 5.1 writes for `anvil eval --json > file`.
   const utf16 = Buffer.concat([
     Buffer.from([0xff, 0xfe]),
     Buffer.from(JSON.stringify(data), "utf16le"),

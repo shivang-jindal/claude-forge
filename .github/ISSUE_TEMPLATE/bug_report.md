@@ -28,7 +28,7 @@ assignees: ""
 
 - OS: <!-- e.g. Windows 11, macOS 15, Ubuntu 24.04 -->
 - Node version: <!-- `node --version` -->
-- forge version: <!-- `node src/cli.ts --version`, or the commit sha -->
+- anvil version: <!-- `node src/cli.ts --version`, or the commit sha -->
 - Provider: <!-- mock | anthropic | openai | ollama -->
 
 **Anything else**

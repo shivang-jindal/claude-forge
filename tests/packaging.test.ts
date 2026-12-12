@@ -72,8 +72,8 @@ test("packaging: package.json ships what the CLI needs at runtime", () => {
     assert.ok(existsSync(resolve(target)), `bin "${cmd}" points at a missing file: ${target}`);
   }
 
-  // The bundled config library must ship: `forge init` copies it from the
-  // package root, and `forge run` loads agents from it.
+  // The bundled config library must ship: `anvil init` copies it from the
+  // package root, and `anvil run` loads agents from it.
   assert.ok(pkg.files.includes("configs/"), "configs/ must be published");
   assert.ok(pkg.files.includes("src/"), "src/ must be published");
   assert.ok(pkg.files.includes("bin/"), "bin/ must be published");

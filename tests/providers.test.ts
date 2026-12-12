@@ -77,7 +77,7 @@ test("HTTP providers throw on non-2xx responses", async () => {
 
 test("makeProvider falls back to mock and errors helpfully for missing keys", () => {
   assert.equal(makeProvider("mock").name, "mock");
-  assert.equal(makeProvider("bogus").name, "mock");
+  assert.throws(() => makeProvider("bogus"), /unknown provider/);
 
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.OPENAI_API_KEY;

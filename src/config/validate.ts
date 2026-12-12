@@ -4,7 +4,7 @@
  * The engine's validateWorkflow() throws on the few things that make a DAG
  * impossible. This module produces a *report* instead: errors (would fail at
  * runtime) plus warnings (probably a mistake, but runnable). It powers
- * `forge validate <workflow.json>`.
+ * `anvil validate <workflow.json>`.
  */
 
 import type { WorkflowDef } from "../core/engine.ts";

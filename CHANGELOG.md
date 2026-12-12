@@ -15,29 +15,29 @@ Nothing yet.
 
 - **Hard budget enforcement** (`src/core/budget.ts`) — token and dollar ceilings that
   stop the engine from *starting* new steps once breached, with a remaining-budget
-  snapshot. `forge run --max-cost <usd> --max-tokens <n>`.
+  snapshot. `anvil run --max-cost <usd> --max-tokens <n>`.
 - **Prompt templating** (`src/core/prompt.ts`) — `{{var}}`, dot paths, `{{var | fallback}}`
   and required `{{!var}}` placeholders, resolved from run inputs and upstream step
   outputs. Unknown placeholders stay visible rather than silently becoming empty.
 - **Response cache** (`src/core/cache.ts`) — content-addressed, TTL-aware, LRU-bounded
-  cache with a `CachedProvider` wrapper. `forge run --cache` reports hit/miss stats.
+  cache with a `CachedProvider` wrapper. `anvil run --cache` reports hit/miss stats.
 - **Zero-dependency tracing** (`src/core/trace.ts`) — OpenTelemetry-style spans attached
-  to the existing hook runtime. `forge run --trace` prints a span tree.
+  to the existing hook runtime. `anvil run --trace` prints a span tree.
 - **Jittered retries** (`src/core/retry.ts`) — decorrelated backoff with a cap and a
   `shouldRetry` error filter, so a fleet of workers doesn't retry in lockstep.
 - **Detailed workflow validation** (`src/config/validate.ts`) — errors *and* warnings
   with paths, cycle paths, duplicate ids, dangling deps, and unknown fields.
-  New command: `forge validate <workflow.json>` (exit 1 on errors).
+  New command: `anvil validate <workflow.json>` (exit 1 on errors).
 - **Eval diff** (`src/eval/diff.ts`) — per-case improved/regressed deltas between two
-  saved eval results. New command: `forge eval-diff before.json after.json`.
+  saved eval results. New command: `anvil eval-diff before.json after.json`.
 - **Eighteen new tests** covering all of the above, including engine integration for
   budget stops, template rendering, and retry vetoes.
 
 ### Fixed
 
 - The CLI could not read files written by Windows PowerShell's `>` redirect (UTF-16LE
-  with a BOM), so `forge eval --json > out.json` could not be fed back into
-  `forge eval-diff out.json`. All CLI file reads now auto-detect UTF-8/UTF-16 BOMs.
+  with a BOM), so `anvil eval --json > out.json` could not be fed back into
+  `anvil eval-diff out.json`. All CLI file reads now auto-detect UTF-8/UTF-16 BOMs.
 
 ### Documentation / currency
 
@@ -51,18 +51,18 @@ Nothing yet.
 
 ### Added
 
-- **npm package** — published as `claude-forge-cli`. Node blocks type stripping inside
+- **npm package** — published as `@shivang-jindal/anvil`. Node blocks type stripping inside
   `node_modules`, so the package ships the same TypeScript source as the repository and
   registers a loader hook (`bin/loader.js`) that strips types at load time. No build step,
   no compiler, no dependencies. `tests/packaging.test.ts` verifies every module still
   loads through that loader.
-- **`forge init` now scaffolds a complete project** — configs, an example workflow, an eval
-  dataset, a `forge.config.json` gate, and a sample session log — so `run`, `eval`, `ci`,
+- **`anvil init` now scaffolds a complete project** — configs, an example workflow, an eval
+  dataset, a `anvil.config.json` gate, and a sample session log — so `run`, `eval`, `ci`,
   and `learn` all work immediately after init.
 - **Hook runtime** (`src/core/hooks.ts`) — 14 lifecycle phases; handlers can observe
   events or veto a step.
 - **Config-driven hooks** (`src/core/hookconfig.ts`) — shell commands in
-  `configs/hooks/*.json`, wired to the run via `FORGE_*` environment variables.
+  `configs/hooks/*.json`, wired to the run via `ANVIL_*` environment variables.
 - **Policy engine** (`src/core/policy.ts`) — enforceable guardrails with `deny` and
   `require-approval` effects, seven safe defaults, and integration with the hook
   runtime as a `tool:pre` guard.
@@ -82,7 +82,7 @@ Nothing yet.
 - **Pattern clustering** (`src/learning/cluster.ts`) — groups near-duplicate
   corrections so one skill proposal covers a family of them.
 - **Six new CLI commands** — `graph`, `policy`, `memory`, `checkpoint`, `hooks`,
-  `compare` — plus `--checkpoint` and `--resume` on `forge run`.
+  `compare` — plus `--checkpoint` and `--resume` on `anvil run`.
 - **Expanded config library** — 18 agents, 12 skills, 13 commands, 9 rules.
 - **Agent system-prompt injection** — a step that names an `agent` now runs with that
   agent's instructions.
@@ -94,10 +94,10 @@ Nothing yet.
 - The `mode` option was accepted but had no effect; `checkpoint` now reports without
   persisting and `continuous` persists and tracks regressions.
 - The `test-command` grader used POSIX single-quote escaping, which breaks on
-  Windows. Output and expected are now passed as `FORGE_OUTPUT` / `FORGE_EXPECTED`
+  Windows. Output and expected are now passed as `ANVIL_OUTPUT` / `ANVIL_EXPECTED`
   environment variables.
 - `makeProvider` did not read `OPENAI_BASE_URL`, despite the documentation claiming it did.
-- `forge run` named agents in workflows but never used their instructions.
+- `anvil run` named agents in workflows but never used their instructions.
 - `CheckpointStore` read `stepId` from a `StepResult`, which has no such field, so no
   checkpoint was ever recorded; `remove()` also did not delete the file.
 - JSON parsing failed on files with a UTF-8 BOM, which Windows tools write by default.
@@ -121,5 +121,5 @@ Nothing yet.
 - Bounded fan-out, git worktree orchestration, and cheap-model-first cascade.
 - Self-improving loop: session-log parsing, pattern extraction, and versioned skill
   proposals behind a human approval gate.
-- `forge` CLI: `init`, `run`, `eval`, `agent`, `skill`, `learn`, `ci`, `config`, `status`.
-- Atomic JSON state store under `.forge/`.
+- `anvil` CLI: `init`, `run`, `eval`, `agent`, `skill`, `learn`, `ci`, `config`, `status`.
+- Atomic JSON state store under `.anvil/`.

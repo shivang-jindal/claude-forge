@@ -1,7 +1,7 @@
 /**
  * Session-log schema + JSONL parser.
  *
- * forge reads Claude Code–style JSONL session logs (one event per line).
+ * anvil reads Claude Code–style JSONL session logs (one event per line).
  * We only require a small common core so logs from many tools parse cleanly.
  */
 

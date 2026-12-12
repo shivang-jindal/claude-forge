@@ -1,7 +1,7 @@
 /**
  * Minimal YAML-frontmatter parser for the markdown config library.
  *
- * Supports the subset forge needs: scalars, quoted strings, inline comma
+ * Supports the subset anvil needs: scalars, quoted strings, inline comma
  * lists, and simple `key: value` pairs. Deliberately small — no external deps.
  */
 

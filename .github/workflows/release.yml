@@ -51,11 +51,11 @@ jobs:
           cd "$TMP"
           npm init -y >/dev/null
           npm install "$OLDPWD/$TGZ" --no-audit --no-fund
-          ./node_modules/.bin/forge --help >/dev/null
-          ./node_modules/.bin/forge init smoke >/dev/null
+          ./node_modules/.bin/anvil --help >/dev/null
+          ./node_modules/.bin/anvil init smoke >/dev/null
           cd smoke
-          ../node_modules/.bin/forge eval evals/feature.dataset.json --trials 1
-          ../node_modules/.bin/forge ci
+          ../node_modules/.bin/anvil eval evals/feature.dataset.json --trials 1
+          ../node_modules/.bin/anvil ci
           echo "Package smoke test passed."
 
       - name: Publish to npm
@@ -105,15 +105,15 @@ jobs:
             ## Install
 
             ```bash
-            npm install -g claude-forge-cli
-            forge --help
+            npm install -g @shivang-jindal/anvil
+            anvil --help
             ```
 
             Or clone and run it directly — no install, no build step:
 
             ```bash
-            git clone https://github.com/shivang-jindal/claude-forge.git
-            cd claude-forge
+            git clone https://github.com/shivang-jindal/anvil.git
+            cd anvil
             node src/cli.ts --help
             ```
 

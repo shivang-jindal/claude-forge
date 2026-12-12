@@ -1,6 +1,6 @@
 @echo off
 REM ==========================================================================
-REM  claude-forge - publish to npm
+REM  anvil - publish to npm
 REM
 REM  Double-click this file. It runs the full test + eval gate, then asks for
 REM  the 6-digit code from your npm authenticator app and publishes.
@@ -11,7 +11,7 @@ REM ==========================================================================
 setlocal
 cd /d "%~dp0"
 echo.
-echo   claude-forge publish helper
+echo   anvil publish helper
 echo   ===========================
 echo.
 echo   If you do not have npm credentials on this machine, run this in a

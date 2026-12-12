@@ -1,7 +1,7 @@
 /**
  * Lifecycle hook system.
  *
- * ECC ships static `hooks.json` files; forge has a real, typed hook runtime.
+ * ECC ships static `hooks.json` files; anvil has a real, typed hook runtime.
  * Handlers observe events (run/step/tool/eval/learn) and can even VETO an
  * action (returning `{ block: true }` on a `tool:pre` event) or attach data.
  * The engine, CLI, and eval harness all trigger through this.

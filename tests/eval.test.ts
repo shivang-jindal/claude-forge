@@ -88,7 +88,7 @@ test("runEval isolates runner errors and records a failing case", async () => {
 });
 
 test("runEval detects a regression against a stored baseline", async () => {
-  const store = new Store(mkdtempSync(join(tmpdir(), "forge-eval-store-")));
+  const store = new Store(mkdtempSync(join(tmpdir(), "anvil-eval-store-")));
   // Seed a strong baseline.
   store.addEval({ id: "1", agent: "bot", dataset: "d", trials: 1, passAt1: 1.0, passAtK: 1, costUsd: 0, at: new Date().toISOString() });
 
@@ -124,8 +124,8 @@ test("parseDataset tolerates a UTF-8 BOM (Windows tools write one)", () => {
 });
 
 test("graders: test-command runs a real command and passes via env var", async () => {
-  // Uses FORGE_OUTPUT (set by the grader) — cross-platform, no fragile quoting.
-  const cmd = `node -e "process.exit(process.env.FORGE_OUTPUT==='Result: 5'?0:1)"`;
+  // Uses ANVIL_OUTPUT (set by the grader) — cross-platform, no fragile quoting.
+  const cmd = `node -e "process.exit(process.env.ANVIL_OUTPUT==='Result: 5'?0:1)"`;
   const g = resolveGrader({ type: "test-command", command: cmd });
   const pass = await g("Result: 5", "Result: 5", {});
   assert.equal(pass.passed, true);
@@ -147,7 +147,7 @@ test("runEval aggregates runner-reported cost across trials", async () => {
 });
 
 test("runEval mode=checkpoint does not persist; continuous does", async () => {
-  const store = new Store(mkdtempSync(join(tmpdir(), "forge-eval-mode-")));
+  const store = new Store(mkdtempSync(join(tmpdir(), "anvil-eval-mode-")));
   const ds = [{ id: "a", input: "x", expected: "y" }];
   const run = () => "y";
   await runEval({ dataset: ds, run, trials: 1, graders: ["contains"], store, agent: "bot", datasetName: "d", mode: "checkpoint" });

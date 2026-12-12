@@ -95,7 +95,7 @@ test("policy: guardWithPolicy blocks disallowed tool actions", async () => {
 // --------------------------------------------------------------- memory ----
 
 test("memory: stores, searches by keyword, and persists", () => {
-  const dir = mkdtempSync(join(tmpdir(), "forge-mem-"));
+  const dir = mkdtempSync(join(tmpdir(), "anvil-mem-"));
   const file = join(dir, "memory.json");
   const m = new MemoryStore(file);
   m.add("preference", "Prefer TypeScript strict mode", ["typescript"]);
@@ -159,7 +159,7 @@ test("ratelimit: circuit breaker opens, then half-opens after reset", () => {
 // ----------------------------------------------------------- checkpoint ----
 
 test("checkpoint: saves, loads and finds the latest for a workflow", () => {
-  const dir = mkdtempSync(join(tmpdir(), "forge-cp-"));
+  const dir = mkdtempSync(join(tmpdir(), "anvil-cp-"));
   const cps = new CheckpointStore(dir);
   const results = [
     { id: "a", status: "success" as const, output: "done", attempts: 1, durationMs: 5 },
@@ -448,7 +448,7 @@ test("graders: the built-in registry exposes every documented grader", () => {
 // ------------------------------------------------------ config hooks ----
 
 test("hookconfig: loads valid hook files and skips malformed ones", () => {
-  const dir = mkdtempSync(join(tmpdir(), "forge-hooks-"));
+  const dir = mkdtempSync(join(tmpdir(), "anvil-hooks-"));
   writeFileSync(
     join(dir, "ok.json"),
     JSON.stringify({ name: "ok", phases: ["run:end"], command: "echo hi", priority: 5 }),
@@ -466,7 +466,7 @@ test("hookconfig: loads valid hook files and skips malformed ones", () => {
 });
 
 test("hookconfig: a hook command that fails blocks the step", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "forge-hooks2-"));
+  const dir = mkdtempSync(join(tmpdir(), "anvil-hooks2-"));
   writeFileSync(
     join(dir, "fail.json"),
     JSON.stringify({ name: "always-fail", phases: ["step:start"], command: "exit 3" }),
@@ -480,18 +480,18 @@ test("hookconfig: a hook command that fails blocks the step", async () => {
 });
 
 test("hookconfig: a passing hook command allows the step and sees the env", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "forge-hooks3-"));
+  const dir = mkdtempSync(join(tmpdir(), "anvil-hooks3-"));
   const out = join(dir, "seen.txt");
   // The path is passed through the environment so the command stays
   // cross-platform (Windows paths need no shell escaping).
-  process.env.FORGE_TEST_OUT = out;
+  process.env.ANVIL_TEST_OUT = out;
   writeFileSync(
     join(dir, "env.json"),
     JSON.stringify({
       name: "record-env",
       phases: ["step:start"],
       command:
-        "node -e \"require('fs').writeFileSync(process.env.FORGE_TEST_OUT, process.env.FORGE_PHASE + '|' + process.env.FORGE_STEP_ID)\"",
+        "node -e \"require('fs').writeFileSync(process.env.ANVIL_TEST_OUT, process.env.ANVIL_PHASE + '|' + process.env.ANVIL_STEP_ID)\"",
     }),
   );
   const hooks = new Hooks();
@@ -500,7 +500,7 @@ test("hookconfig: a passing hook command allows the step and sees the env", asyn
   const res = await hooks.trigger({ phase: "step:start", stepId: "my-step" });
   assert.equal(res.blocked, false);
   assert.equal(readFileSync(out, "utf8"), "step:start|my-step");
-  delete process.env.FORGE_TEST_OUT;
+  delete process.env.ANVIL_TEST_OUT;
 });
 
 test("bundled config library: hooks and plugins all parse", () => {

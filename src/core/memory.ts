@@ -1,9 +1,9 @@
 /**
  * Persistent, cross-session memory.
  *
- * ECC's `memory-persistence` hook appends free-form markdown. forge has a
+ * ECC's `memory-persistence` hook appends free-form markdown. anvil has a
  * typed memory store with keyword/tag retrieval, usage-recency scoring, and
- * durable persistence to `.forge/memory.json`. It backs `forge memory` and the
+ * durable persistence to `.anvil/memory.json`. It backs `anvil memory` and the
  * `learn` loop (approved skills can be promoted to memory entries).
  */
 

@@ -17,7 +17,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 // This hook runs in its own worker thread, with its own `process`, so the
-// experimental warning has to be filtered here as well as in bin/forge.js.
+// experimental warning has to be filtered here as well as in bin/anvil.js.
 const emitWarning = process.emitWarning.bind(process);
 process.emitWarning = (warning, ...rest) => {
   const type = typeof rest[0] === "string" ? rest[0] : rest[0]?.type;

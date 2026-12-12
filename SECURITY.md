@@ -46,15 +46,15 @@ Out of scope:
 
 ## Security-relevant defaults
 
-forge ships with these enabled; please keep them on and do not disable them without
+anvil ships with these enabled; please keep them on and do not disable them without
 understanding the trade-off:
 
 - The **policy engine** blocks recursive root deletes, `curl | sh`, access to
-  credential paths, and writes containing obvious secrets. `forge policy list` shows
+  credential paths, and writes containing obvious secrets. `anvil policy list` shows
   the current rules.
 - **Hook commands run with your permissions.** Read a hook config before you trust it.
 - **State, checkpoints, and memory are plain JSON on disk** and may contain prompt
-  text, model output, and (if you put them there) secrets. `.forge/` is gitignored by
+  text, model output, and (if you put them there) secrets. `.anvil/` is gitignored by
   default; keep it that way.
 - **The `mock` provider never makes network calls.** Real providers send your prompt
   text to the provider you configured — that is the point, but it means prompts leave

@@ -130,7 +130,7 @@ function renderSkillBody(b: { kind: CandidateKind; title: string; count: number;
   const lines: string[] = [];
   lines.push(`# ${b.title}`);
   lines.push("");
-  lines.push(`> Auto-extracted by forge learn (${b.kind}, observed ${b.count}x).`);
+  lines.push(`> Auto-extracted by anvil learn (${b.kind}, observed ${b.count}x).`);
   lines.push("");
   lines.push("## Rule");
   lines.push("");

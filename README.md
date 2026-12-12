@@ -1,17 +1,17 @@
-# ⚒️ claude-forge
+# ⚒️ anvil
 
-**Config-as-code orchestration for Claude Code. Not config-as-content.**
+**Provider-independent orchestration for AI agents. Not config-as-content.**
 
 > Inspired by [`everything-claude-code`](https://github.com/WorldFlowAI/everything-claude-code) —
-> which is an excellent *library* of copy-paste markdown configs. **forge** keeps that library
+> which is an excellent *library* of copy-paste markdown configs. **anvil** keeps that library
 > and adds the thing static configs can't do: a **runtime that executes them.**
 
 `everything-claude-code` gives you agents, skills, hooks, and rules you copy into `~/.claude`.
-They are inert until a human drives them. **forge** treats the same artifacts as **plugins inside a
+They are inert until a human drives them. **anvil** treats the same artifacts as **plugins inside a
 programmable engine** — with real workflows, retries, parallelism, evals that score the output, a
 loop that learns from its own mistakes, and a token/cost meter that never lets you blow the context window.
 
-| | everything-claude-code | **claude-forge** |
+| | everything-claude-code | **anvil** |
 |---|---|---|
 | Nature | Markdown library you copy around | **Runtime** + a bundled config library |
 | Agents / skills | ✅ static files | ✅ loaded as typed **plugins** (52 bundled) |
@@ -36,31 +36,31 @@ The configs are still here — agents, skills, commands, rules in [`configs/`](.
 
 ## Quickstart (zero install)
 
-forge runs TypeScript directly on Node 24+ (native type stripping; no build step). There is
+anvil runs TypeScript directly on Node 24+ (native type stripping; no build step). There is
 nothing to compile and nothing to install.
 
 > **Verified environment (2026-11-21):** Node **24 "Krypton" is LTS** and is what this
 > project is tested against (v24.20.0). Node **26 "Lithium" is the newest LTS** and Node
 > 27 is in Alpha with a new annual release cycle — every major from 27 onward becomes
-> LTS after its Current phase. forge needs no flags on any of these: it uses only
+> LTS after its Current phase. anvil needs no flags on any of these: it uses only
 > erasable TypeScript syntax. The minimum stays at 24 because that is what was
 > actually verified — nothing lower is claimed.
 
 ```bash
 # Option A — clone and run it (no install at all)
-git clone https://github.com/shivang-jindal/claude-forge.git
-cd claude-forge
+git clone https://github.com/shivang-jindal/anvil.git
+cd anvil
 node src/cli.ts --help
 
 # Option B — install the CLI globally
-npm install -g claude-forge-cli
-forge --help
+npm install -g @shivang-jindal/anvil
+anvil --help
 ```
 
 Then, from either:
 
 ```bash
-# 1. Scaffold a forge project (loads the bundled config library)
+# 1. Scaffold a anvil project (loads the bundled config library)
 node src/cli.ts init my-ai-app
 
 # 2. Run a declarative workflow (retries + parallel branches + token budget, handled for you)
@@ -69,7 +69,7 @@ node src/cli.ts run workflows/example-feature.json
 # 3. Score it. pass@k over a dataset, with graders. Results persist and regressions are flagged.
 node src/cli.ts eval evals/feature.dataset.json --trials 5
 
-# 4. Point it at real Claude (uses ANTHROPIC_API_KEY). Falls back to a deterministic mock offline.
+# 4. Point it at a real provider (ANTHROPIC_API_KEY / OPENAI_API_KEY / Ollama). Mock is the offline default.
 export ANTHROPIC_API_KEY=sk-ant-...
 node src/cli.ts run workflows/example-feature.json --provider anthropic
 
@@ -91,7 +91,7 @@ node src/cli.ts policy check --command "rm -rf /"
 > a second copy of the source, the published package ships the *same*
 > TypeScript you read in this repository and registers a tiny loader hook
 > (`bin/loader.js`) that strips the types at load time. So `npm i -g
-> claude-forge-cli` runs the identical code — no compiler, no build, no
+> @shivang-jindal/anvil` runs the identical code — no compiler, no build, no
 > dependencies. `tests/packaging.test.ts` verifies every module still loads
 > through that loader.
 
@@ -134,10 +134,10 @@ const result = await runEval({
 Graders are pluggable — 12 built in: `exact`, `contains`, `contains-any`,
 `contains-all`, `not-contains`, `regex`, `similarity` (Levenshtein threshold),
 `json-valid`, `json-path`, `schema` (mini JSON Schema), `test-command` (runs a
-real command — output/expected are passed as `FORGE_OUTPUT`/`FORGE_EXPECTED`
+real command — output/expected are passed as `ANVIL_OUTPUT`/`ANVIL_EXPECTED`
 env vars), and `llm-judge` (scores against a rubric). Or bring your own
 `(output, expected, ctx) => { passed, score }`.
-From the CLI, `forge eval` wires the agent-by-name and file-loading for you.
+From the CLI, `anvil eval` wires the agent-by-name and file-loading for you.
 
 ### 2. 🚀 Parallel orchestration — one command, many workers
 
@@ -152,7 +152,7 @@ const results = await fanOut(files, async (file) => reviewFile(file), { concurre
 
 ### 3. 🧬 Self-improving loop — it gets better the more you use it
 
-forge reads your session logs, detects **repeated corrections** (the same fix you keep re-applying),
+anvil reads your session logs, detects **repeated corrections** (the same fix you keep re-applying),
 and emits **versioned skill proposals**. Nothing is auto-applied — there is a **human approval gate**.
 
 ```bash
@@ -169,7 +169,7 @@ A live budgeter tracks tokens **and dollars per step**, and **auto-compacts** ol
 ```ts
 ctx.addMessage("user", hugeDoc);
 ctx.maybeCompact();          // over threshold → compacts older turns, keeps the recent ones
-ctx.usage().costUsd;         // USD spent so far (real for API providers, 0 for mock/local)
+ctx.usage().costUsd;         // USD attributed so far (estimate from token usage for API providers, 0 for mock/local)
 ctx.tokenCount();            // resident-context token count
 ```
 
@@ -182,7 +182,7 @@ is implemented, wired into the CLI, and covered by tests.
 
 ### 🔌 Executable hooks (observe **or veto** any moment)
 
-ECC ships *samples* of `hooks.json`. forge ships a **hook runtime**. A hook
+ECC ships *samples* of `hooks.json`. anvil ships a **hook runtime**. A hook
 sees every lifecycle event and can block one:
 
 ```ts
@@ -206,24 +206,24 @@ so a team can add a check without touching TypeScript:
 {
   "name": "no-secrets-in-output",
   "phases": ["step:end"],
-  "command": "node -e \"if(/PRIVATE KEY/.test(process.env.FORGE_DATA_OUTPUT||''))process.exit(1)\"",
+  "command": "node -e \"if(/PRIVATE KEY/.test(process.env.ANVIL_DATA_OUTPUT||''))process.exit(1)\"",
   "blockOnFail": true
 }
 ```
 
-The command gets `FORGE_PHASE`, `FORGE_RUN_ID`, `FORGE_STEP_ID`, `FORGE_TOOL`,
-`FORGE_DATA` and `FORGE_DATA_OUTPUT` in its environment. Exit non-zero blocks
-the step. `forge hooks list` shows what's registered.
+The command gets `ANVIL_PHASE`, `ANVIL_RUN_ID`, `ANVIL_STEP_ID`, `ANVIL_TOOL`,
+`ANVIL_DATA` and `ANVIL_DATA_OUTPUT` in its environment. Exit non-zero blocks
+the step. `anvil hooks list` shows what's registered.
 
 ### 🛡️ Guardrails you can actually enforce
 
-A rule file is advice. forge's policy engine **blocks** things:
+A rule file is advice. anvil's policy engine **blocks** things:
 
 ```bash
-forge policy list
-forge policy check --command "rm -rf /"          # DENIED
-forge policy check --command "git push --force"  # NEEDS APPROVAL
-forge policy check --command "npm test"          # ALLOWED
+anvil policy list
+anvil policy check --command "rm -rf /"          # DENIED
+anvil policy check --command "git push --force"  # NEEDS APPROVAL
+anvil policy check --command "npm test"          # ALLOWED
 ```
 
 Seven built-in rules (recursive root deletes, `curl | sh`, credential paths,
@@ -274,19 +274,19 @@ success. Both accept an injectable clock, so they're testable without waiting.
 ### 🧠 Persistent memory
 
 ```bash
-forge memory add "Prefer strict TypeScript" --kind preference --tags typescript
-forge memory search "strict typescript"
-forge memory list
-forge memory rm mem-xxxx
+anvil memory add "Prefer strict TypeScript" --kind preference --tags typescript
+anvil memory search "strict typescript"
+anvil memory list
+anvil memory rm mem-xxxx
 ```
 
 Typed entries (`fact` / `preference` / `instruction` / `pattern`), keyword +
 tag retrieval, usage-recency scoring, and durable storage in
-`.forge/memory.json`.
+`.anvil/memory.json`.
 
 ### 🧪 A/B testing with real statistics
 
-"Did the new prompt actually help, or is that noise?" forge answers it with a
+"Did the new prompt actually help, or is that noise?" anvil answers it with a
 **bootstrap confidence interval** over the same dataset and graders:
 
 ```bash
@@ -335,7 +335,50 @@ and reproducible.)*
 
 The bootstrap resamples cases with replacement to build a percentile interval
 on the mean difference. If the interval excludes zero, the difference is
-reported as significant; otherwise forge tells you to treat it as noise.
+reported as significant; otherwise anvil tells you to treat it as noise.
+
+### 📊 Benchmarks, audit trail and human review
+
+Repeat a dataset over several trials, with pass rate, latency, tokens and an
+explicitly labelled cost estimate:
+
+```bash
+node src/cli.ts benchmark evals/feature.dataset.json --trials 5
+node src/cli.ts benchmark evals/feature.dataset.json --trials 5 \
+  --label candidate --compare .anvil/benchmarks/<earlier-report>.json
+```
+
+`--compare` exits 1 if any case regressed, so it can gate a change. Flaky cases
+go into a durable queue that the engine never decides for itself:
+
+```bash
+node src/cli.ts review list
+node src/cli.ts review approve <caseId>   # or: reject
+```
+
+Every `run --json` includes a provenance record with a workflow hash,
+prompt/input/output hashes, provider metadata, token usage, tool calls and a
+failure class. Cost is labelled as an estimate unless an adapter supplies a
+real billed amount (none currently do); see [BENCHMARKS.md](./BENCHMARKS.md).
+
+### 🛠️ Visual builder and permissions
+
+A zero-dependency editor runs on loopback and saves ordinary workflow JSON that
+the CLI can execute unchanged:
+
+```bash
+node src/cli.ts ui --port 7654     # http://127.0.0.1:7654, Ctrl-C to stop
+```
+
+Permission decisions are visible and deny by default:
+
+```bash
+node src/cli.ts permissions list
+node src/cli.ts permissions check --tool bash --action exec
+```
+
+These are advisory gates, not an OS sandbox; see
+[ARCHITECTURE.md](./ARCHITECTURE.md) for the exact boundaries.
 
 ### 🗺️ See the plan before you run it
 
@@ -367,7 +410,7 @@ spending. `BudgetGuard` is a **hard stop**: once tokens or dollars cross the
 limit, the engine stops *starting* new steps and records why they were skipped.
 
 ```bash
-forge run workflows/example-feature.json --max-cost 0.50 --max-tokens 10000
+anvil run workflows/example-feature.json --max-cost 0.50 --max-tokens 10000
 ```
 
 ```
@@ -396,7 +439,7 @@ lists them without rendering.
 ### ⚡ Response cache — don't pay twice for the same prompt
 
 ```bash
-forge run workflows/example-feature.json --cache
+anvil run workflows/example-feature.json --cache
 ```
 
 Identical (model + system + messages + parameters) requests share a response.
@@ -408,7 +451,7 @@ Anthropic, OpenAI, Ollama, and the mock alike.
 ### 📡 Tracing — see where the time went
 
 ```bash
-forge run workflows/example-feature.json --trace
+anvil run workflows/example-feature.json --trace
 ```
 
 ```
@@ -442,7 +485,7 @@ immediately instead of burning five attempts:
 ### ✅ Validate a workflow before you run it
 
 ```bash
-forge validate workflows/example-feature.json
+anvil validate workflows/example-feature.json
 ```
 
 ```
@@ -461,9 +504,9 @@ errors makes it CI-friendly.
 A single pass@1 number hides which questions got better or worse:
 
 ```bash
-forge eval --json > before.json   # change a prompt
-forge eval --json > after.json
-forge eval-diff before.json after.json
+anvil eval --json > before.json   # change a prompt
+anvil eval --json > after.json
+anvil eval-diff before.json after.json
 ```
 
 ```
@@ -494,7 +537,7 @@ src/
     context.ts    ContextManager: token/cost metering + auto-compaction strategies.
     llm.ts        Provider abstraction (Anthropic / OpenAI / Ollama / deterministic Mock).
     tokens.ts     Token estimator + per-model pricing table.
-    store.ts      Atomic JSON state store (.forge/) — run history, evals, skill registry.
+    store.ts      Atomic JSON state store (.anvil/) — run history, evals, skill registry.
     hooks.ts      Typed lifecycle hook runtime — observers and vetoes.
     hookconfig.ts Loads configs/hooks/*.json as executable hooks.
     policy.ts     Guardrail engine (deny / require-approval) + hook integration.
@@ -529,7 +572,7 @@ src/
     extractor.ts  Heuristic pattern extraction (repeated fixes, lint loops, self-corrections).
     proposal.ts   Candidate → versioned skill proposal + approval gate + dedupe.
     cluster.ts    Groups near-duplicate patterns so one skill covers the family.
-  cli.ts          `forge` command dispatcher (node:util parseArgs — no deps).
+  cli.ts          `anvil` command dispatcher (node:util parseArgs — no deps).
 scripts/
   rename.ts      One-command project rename (repo, npm package, CLI binary, state dir).
   publish.mjs    Publish helper — runs the gate first, then asks for your npm OTP.
@@ -547,7 +590,7 @@ tests/            Unit tests for every capability.
 
 ## Why "more powerful"
 
-1. **It executes.** The original is a menu. forge is a machine that runs the menu — and tells you
+1. **It executes.** The original is a menu. anvil is a machine that runs the menu — and tells you
    whether the meal was any good.
 2. **It measures.** Every agent and workflow is testable. pass@k + graders turn "looks right" into a number.
 3. **It compares.** A/B with a bootstrap CI tells you whether a change helped or you're fooling yourself.
@@ -563,7 +606,7 @@ tests/            Unit tests for every capability.
 
 ## Bring your own model
 
-forge is **model-agnostic**. Every capability talks to the `LLMProvider` interface, so
+anvil is **model-agnostic**. Every capability talks to the `LLMProvider` interface, so
 swapping the backend is a one-liner:
 
 ```bash
@@ -582,16 +625,16 @@ pointing `OPENAI_BASE_URL` at them.
 
 ## CI: fail the build on an eval regression
 
-The thing static configs can't do — and the reason teams adopt forge — is a **quality gate**.
-`forge ci` runs your unit tests **and** your eval datasets, then exits non-zero if tests fail,
+The thing static configs can't do — and the reason teams adopt anvil — is a **quality gate**.
+`anvil ci` runs your unit tests **and** your eval datasets, then exits non-zero if tests fail,
 an eval drops below its floor, or pass@1 regresses vs the last stored run.
 
 ```bash
-node src/cli.ts ci                 # reads forge.config.json, runs tests + evals
+node src/cli.ts ci                 # reads anvil.config.json, runs tests + evals
 node src/cli.ts ci --skip-tests    # eval gate only
 ```
 
-`forge.config.json`:
+`anvil.config.json`:
 
 ```json
 {
@@ -607,7 +650,7 @@ node src/cli.ts ci --skip-tests    # eval gate only
 See [`evals/README.md`](./evals/README.md) for what each bundled dataset proves
 (and what it does **not** prove).
 
-A ready-to-run **GitHub Actions** workflow ships in [`.github/workflows/forge-ci.yml`](./.github/workflows/forge-ci.yml)
+A ready-to-run **GitHub Actions** workflow ships in [`.github/workflows/anvil-ci.yml`](./.github/workflows/anvil-ci.yml)
 — it checks out, sets up Node 24, and runs `node src/cli.ts ci`. No `npm install` step,
 because there is nothing to install. Uncomment the env block to grade real model output on PRs.
 
@@ -617,7 +660,7 @@ because there is nothing to install. Uncomment the env block to grade real model
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for how to add a **provider**, **grader**, **agent**,
 **hook**, **policy rule**, or **capability** — plus the native-TypeScript rules (erasable syntax,
-`.ts` import extensions, zero deps) that keep forge runnable without a build step.
+`.ts` import extensions, zero deps) that keep anvil runnable without a build step.
 
 Every API example in this README is **executed as a test** in
 [`tests/readme.test.ts`](./tests/readme.test.ts) — if the docs drift from the code, the test
@@ -644,9 +687,9 @@ No smoke and mirrors. Here's exactly what's real and what's a demonstration:
   *candidates*; a human approves or rejects. It will not catch a correction phrased two
   different ways.
 - **`cascade` and `worktrees` are real and tested** against actual `git`. `cascade`'s quality
-  check is *your* `isGood` callback — forge won't decide what "good enough" means.
+  check is *your* `isGood` callback — anvil won't decide what "good enough" means.
 - **`test-command` graders execute a real shell command.** On Windows the inline `{{output}}`
-  substitution is best-effort; the `FORGE_OUTPUT` / `FORGE_EXPECTED` env-var form is the
+  substitution is best-effort; the `ANVIL_OUTPUT` / `ANVIL_EXPECTED` env-var form is the
   cross-platform-safe path.
 - **The A/B bootstrap assumes the cases are independent samples.** If your dataset has
   correlated or duplicated cases, the confidence interval will be too narrow. The
@@ -683,7 +726,7 @@ No smoke and mirrors. Here's exactly what's real and what's a demonstration:
   herd — it reduces correlation but a fleet with identical seeds would still align.
   Inject a different RNG per worker if you need that.
 - **`eval-diff` compares pass *rates*, not statistical significance.** For significance,
-  use `forge compare`, which bootstraps a confidence interval. A one-case improvement
+  use `anvil compare`, which bootstraps a confidence interval. A one-case improvement
   in `eval-diff` is a signal to investigate, not proof of a change.
 
 If something here says it does X, there's a test that runs X.
@@ -695,13 +738,13 @@ If something here says it does X, there's a test that runs X.
 MIT. Contributions welcome — the config library in [`configs/`](./configs) is meant to be forked,
 trimmed, and extended for your stack.
 
-**Star the original. Then forge yours.**
+**Star the original. Then build yours.**
 
 ---
 
 ## Independence notice
 
-`claude-forge` is an independent, open-source project. It is **not affiliated with, endorsed
+`anvil` is an independent, open-source project. It is **not affiliated with, endorsed
 by, or sponsored by Anthropic PBC**. "Claude", "Claude Code", and "Anthropic" are trademarks of
 Anthropic PBC; they are used here only to describe compatibility — this is a third-party tool
 that works with Claude Code, and it also works with OpenAI, Ollama, and any OpenAI-compatible

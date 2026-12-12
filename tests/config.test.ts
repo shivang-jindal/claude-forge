@@ -46,7 +46,7 @@ test("renderFrontmatter round-trips", () => {
 });
 
 function makeFixture(): string {
-  const dir = mkdtempSync(join(tmpdir(), "forge-cfg-"));
+  const dir = mkdtempSync(join(tmpdir(), "anvil-cfg-"));
   mkdirSync(join(dir, "agents"), { recursive: true });
   mkdirSync(join(dir, "skills", "base-skill"), { recursive: true });
   mkdirSync(join(dir, "skills", "python-patterns"), { recursive: true });
@@ -85,7 +85,7 @@ test("loadConfig reads agents, skills, commands, rules", () => {
 });
 
 test("loadConfig rejects an agent missing a description", () => {
-  const dir = mkdtempSync(join(tmpdir(), "forge-bad-"));
+  const dir = mkdtempSync(join(tmpdir(), "anvil-bad-"));
   mkdirSync(join(dir, "agents"), { recursive: true });
   writeFileSync(join(dir, "agents", "bad.md"), "---\nname: bad\n---\n\nbody");
   assert.throws(() => loadConfig(dir), ConfigError);

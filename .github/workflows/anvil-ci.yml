@@ -1,4 +1,4 @@
-name: forge-ci
+name: anvil-ci
 
 on:
   push:
@@ -15,7 +15,7 @@ jobs:
         with:
           node-version: "24"   # native TypeScript — no install, no build
 
-      # No npm install: forge is zero-dependency and runs .ts directly.
+      # No npm install: anvil is zero-dependency and runs .ts directly.
       - name: Run unit tests + eval gate
         run: node src/cli.ts ci
 

@@ -29,7 +29,8 @@ interface Options {
   dir: string;
 }
 
-const SKIP_DIRS = new Set([".git", "node_modules", ".forge", "dist", "coverage"]);
+// Runtime state and scratch dirs are data, not source: never rewrite them.
+const SKIP_DIRS = new Set([".git", "node_modules", ".forge", ".anvil", ".scratch", "dist", "coverage"]);
 const TEXT_EXT = new Set([
   ".md", ".ts", ".json", ".yml", ".yaml", ".txt", ".mjs", ".js", "",
 ]);
@@ -123,7 +124,8 @@ function main(): void {
     // Order matters: longest / most specific first.
     // Every replacement is word-boundary aware so that "forget" / "forged" /
     // "forgeable" are never mangled by a rename of "forge".
-    after = after.split(OLD_PKG).join(o.pkg);
+    // Prose uses the repo/product name; the npm package name is applied only
+    // structurally to package.json below (it is often a scoped identifier).
     after = after.split(OLD_DIR).join(o.dir);
     after = after.split(`${OLD_BIN}.config.json`).join(`${o.bin}.config.json`);
     after = after.split(OLD_REPO).join(o.repo);

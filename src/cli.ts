@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * forge — config-as-code orchestration CLI.
+ * anvil — config-as-code orchestration CLI.
  *
  * Zero dependencies (node:util parseArgs + built-ins). Runs TypeScript directly
  * on Node 24+. Subcommands: init, run, eval, agent, skill, learn, ci, config, status.
@@ -25,7 +25,8 @@ import { parseJsonl } from "./learning/logformat.ts";
 import { Hooks } from "./core/hooks.ts";
 import { PolicyEngine, guardWithPolicy } from "./core/policy.ts";
 import { MemoryStore } from "./core/memory.ts";
-import { CheckpointStore } from "./core/checkpoint.ts";
+import { CheckpointStore, hashWorkflow } from "./core/checkpoint.ts";
+import { ProvenanceCollector } from "./core/provenance.ts";
 import { loadHookConfigs, registerHookConfigs } from "./core/hookconfig.ts";
 import { analyzeDag, toAscii, toMermaid } from "./orchestration/graph.ts";
 import { compare } from "./eval/compare.ts";
@@ -35,15 +36,19 @@ import { Tracer } from "./core/trace.ts";
 import { CachedProvider, ResponseCache } from "./core/cache.ts";
 import { validateWorkflowDetailed, formatReport } from "./config/validate.ts";
 import { diffEvals } from "./eval/diff.ts";
+import { runBenchmark, compareBenchmarks, formatBenchmark, type BenchmarkReport, type ReviewItem } from "./eval/benchmark.ts";
+import { startUiServer } from "./web/server.ts";
+import { Permissions } from "./core/permissions.ts";
+import { redactSecrets } from "./core/redact.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
 const BUNDLED_CONFIGS = join(REPO_ROOT, "configs");
 /** Default CI/eval-gate config file name. */
-const CONFIG_FILE = "forge.config.json";
+const CONFIG_FILE = "anvil.config.json";
 
 function die(msg: string): never {
-  process.stderr.write(`forge: ${msg}\n`);
+  process.stderr.write(`anvil: ${msg}\n`);
   process.exit(1);
 }
 
@@ -51,8 +56,8 @@ function die(msg: string): never {
  * Read a text file with automatic BOM detection.
  *
  * Windows PowerShell's `>` redirect writes UTF-16LE, which means
- * `forge eval --json > out.json` produces a UTF-16 file. Feeding that back
- * into `forge eval-diff out.json` must work, so every CLI file read goes
+ * `anvil eval --json > out.json` produces a UTF-16 file. Feeding that back
+ * into `anvil eval-diff out.json` must work, so every CLI file read goes
  * through here. UTF-8 (with or without BOM), UTF-16LE and UTF-16BE are all
  * accepted; a plain UTF-8 BOM is stripped.
  */
@@ -77,21 +82,28 @@ function readJson<T>(path: string): T {
 }
 
 function pickProvider(kind: string): LLMProvider {
-  if (kind === "anthropic") return makeProvider("anthropic");
-  return new MockProvider();
+  if (kind === "mock") return new MockProvider();
+  if (kind === "anthropic" || kind === "openai" || kind === "ollama") return makeProvider(kind);
+  // Never fall back to the mock silently: that would make a typo or an
+  // unsupported provider look like a real (but fake) result.
+  return die(`unknown provider '${kind}' (expected mock|anthropic|openai|ollama)`);
 }
 
-const USAGE = `forge — config-as-code orchestration for Claude Code
+const USAGE = `anvil - provider-independent orchestration engine
 
-Usage: forge <command> [options]      (from a clone: node src/cli.ts <command> [options])
+Usage: anvil <command> [options]      (from a clone: node src/cli.ts <command> [options])
 
 Commands:
-  init [dir]                     Scaffold a forge project with the bundled config library
+  init [dir]                     Scaffold a anvil project with the bundled config library
   run <workflow.json>            Run a declarative workflow (retries, parallelism, budgets)
   eval <dataset.json>            Score an agent over a dataset → pass@1 / pass@k + regressions
   compare <dataset.json>         A/B two agents with a bootstrap significance test
   validate <workflow.json>       Detailed workflow diagnostics (errors + warnings)
   eval-diff <before> <after>     Compare two saved eval results case by case
+  benchmark <dataset.json>       Run a reproducible benchmark with cost/latency
+  review list|approve|reject     Human review queue for borderline cases
+  ui [--port N]                  Visual DAG builder on 127.0.0.1
+  permissions list|check         Show or check least-privilege permissions
   agent <name> <task...>         Run one agent on a task
   skill list|approve <id>|reject <id>   Manage learned skill proposals
   learn <log.jsonl>              Extract reusable patterns from a session log
@@ -102,7 +114,7 @@ Commands:
   hooks list                     List config-driven hooks
   ci                             Run tests + evals as a gate (exit non-zero on failure)
   config list                    List loaded plugins (agents, skills, commands, rules)
-  status                         Show runs, evals, and skills persisted in .forge/
+  status                         Show runs, evals, and skills persisted in .anvil/
 
 Common flags:
   --provider mock|anthropic      LLM provider (default: mock)
@@ -150,12 +162,23 @@ async function main(): Promise<void> {
       return cmdValidate(rest);
     case "eval-diff":
       return cmdEvalDiff(rest);
+    case "benchmark":
+      return cmdBenchmark(rest);
+    case "review":
+      return cmdReview(rest);
+    case "permissions":
+      return cmdPermissions(rest);
+    case "ui": {
+      const { values } = parseArgs({ args: rest, options: { port: { type: "string", default: "7654" }, provider: { type: "string", default: "mock" } } });
+      startUiServer(Number(values.port) || 7654, values.provider ?? "mock");
+      return;
+    }
     case "config":
       return cmdConfig(rest);
     case "ci":
       return cmdCi(rest);
     case "status":
-      return cmdStatus(rest);
+      return cmdStatus();
     default:
       die(`unknown command "${command}"\n\n${USAGE}`);
   }
@@ -227,9 +250,9 @@ function cmdInit(args: string[]): void {
 
   // Show the right invocation for how this copy is being run.
   const isInstalled = REPO_ROOT.includes("node_modules");
-  const run = isInstalled ? "forge" : "node src/cli.ts";
+  const run = isInstalled ? "anvil" : "node src/cli.ts";
   const wfRel = join("workflows", "example-feature.json");
-  process.stdout.write(`\nforge project ready at ${dir}\n\nTry:\n`);
+  process.stdout.write(`\nanvil project ready at ${dir}\n\nTry:\n`);
   process.stdout.write(`  ${run} run ${wfRel}\n`);
   process.stdout.write(`  ${run} eval evals/feature.dataset.json --trials 3\n`);
   process.stdout.write(`  ${run} ci\n`);
@@ -251,7 +274,7 @@ function exampleWorkflow(): WorkflowDef {
   };
 }
 
-function cmdRun(args: string[]): void {
+async function cmdRun(args: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args,
     options: {
@@ -269,7 +292,7 @@ function cmdRun(args: string[]): void {
     allowPositionals: true,
   });
   const file = positionals[0];
-  if (!file) die("run requires a workflow file: forge run workflows/example-feature.json");
+  if (!file) die("run requires a workflow file: anvil run workflows/example-feature.json");
 
   const wf = readJson<WorkflowDef>(file);
   let provider = pickProvider(values.provider ?? "mock");
@@ -284,6 +307,7 @@ function cmdRun(args: string[]): void {
   };
   const budgetGuard = new BudgetGuard(budgetLimits);
   const tracer = new Tracer();
+  const provenance = new ProvenanceCollector();
 
   const inputs: Record<string, unknown> = {};
   for (const kv of values.input ?? []) {
@@ -310,7 +334,7 @@ function cmdRun(args: string[]): void {
   const cpStore = new CheckpointStore(join(process.cwd(), STATE_DIR, "checkpoints"));
   let resumeFrom: Record<string, StepResult> | undefined;
   if (values.resume) {
-    const cp = cpStore.latestFor(wf.name);
+    const cp = cpStore.latestFor(wf.name, hashWorkflow(wf));
     if (cp) {
       resumeFrom = cp.completed;
       process.stdout.write(`↻ resuming '${wf.name}' from checkpoint ${cp.id} (${Object.keys(cp.completed).length} steps already done)\n`);
@@ -326,6 +350,7 @@ function cmdRun(args: string[]): void {
     hooks,
     resumeFrom,
     budgetGuard,
+    provenance,
     onEvent: (e) => {
       if (values.json) return;
       if (e.type === "step:start") process.stdout.write(`  ▸ ${e.stepId}\n`);
@@ -355,15 +380,25 @@ function cmdRun(args: string[]): void {
 
     // Optional checkpoint so an interrupted run can be resumed later.
     if (values.checkpoint) {
-      const cp = cpStore.save(wf.name, inputs, res.steps);
+      const cp = cpStore.save(wf, inputs, res.steps);
       process.stdout.write(`\n💾 checkpoint ${cp.id} (${Object.keys(cp.completed).length} steps saved)\n`);
     }
 
     if (values.json) {
-      process.stdout.write(JSON.stringify(res, null, 2) + "\n");
+      process.stdout.write(JSON.stringify({ ...res, provenance: provenance.get() }, null, 2) + "\n");
       return;
     }
     process.stdout.write(`\n${res.status.toUpperCase()}  ${res.workflow}  (${res.durationMs}ms)\n`);
+    const prov = provenance.get();
+    if (prov) {
+      process.stdout.write(`run id ${prov.runId} · workflow ${prov.workflow.hash.slice(0, 12)} · `);
+      const note = !prov.totals.costIsEstimate
+        ? "provider-reported"
+        : prov.provider.name === "mock" || prov.provider.name === "none"
+          ? "mock estimate - not billed"
+          : "estimate - provider tokens x local pricing table";
+      process.stdout.write(`cost ${formatUsd(prov.totals.costUsd)} (${note})\n`);
+    }
     for (const s of res.steps) {
       const mark = s.status === "success" ? "✔" : s.status === "skipped" ? "⊘" : "✖";
       process.stdout.write(`  ${mark} ${s.id.padEnd(14)} ${s.status}${s.attempts > 1 ? ` ×${s.attempts}` : ""}${s.error ? ` — ${s.error.slice(0, 60)}` : ""}\n`);
@@ -380,7 +415,7 @@ function cmdRun(args: string[]): void {
       );
     }
     if (values.trace) {
-      process.stdout.write(`\n===== trace =====\n${tracer.toText()}\n`);
+      process.stdout.write(`\n===== trace =====\n${redactSecrets(tracer.toText()).text}\n`);
     }
     if (values.cache && provider instanceof CachedProvider) {
       const s = provider.cacheStats;
@@ -389,7 +424,7 @@ function cmdRun(args: string[]): void {
   });
 }
 
-function cmdEval(args: string[]): void {
+async function cmdEval(args: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args,
     options: {
@@ -404,7 +439,7 @@ function cmdEval(args: string[]): void {
     allowPositionals: true,
   });
   const file = positionals[0];
-  if (!file) die("eval requires a dataset file: forge eval evals/feature.dataset.json");
+  if (!file) die("eval requires a dataset file: anvil eval evals/feature.dataset.json");
 
   const dataset = parseDataset(readTextFile(file));
   const provider = pickProvider(values.provider ?? "mock");
@@ -460,7 +495,7 @@ function cmdEval(args: string[]): void {
   });
 }
 
-function cmdAgent(args: string[]): void {
+async function cmdAgent(args: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args,
     options: {
@@ -471,7 +506,7 @@ function cmdAgent(args: string[]): void {
   });
   const name = positionals[0];
   const task = positionals.slice(1).join(" ");
-  if (!name || !task) die("agent requires a name and a task: forge agent python-reviewer 'review this'");
+  if (!name || !task) die("agent requires a name and a task: anvil agent python-reviewer 'review this'");
 
   const plugins = loadConfig(resolve(values.config ?? "configs"));
   const agent = plugins.find((p) => p.kind === "agent" && p.name === name);
@@ -481,7 +516,8 @@ function cmdAgent(args: string[]): void {
   return provider
     .complete({ system: agent.body, messages: [{ role: "user", content: task }], maxTokens: 1024 })
     .then((res) => {
-      process.stdout.write(res.text.trim() + "\n");
+      // Model output is untrusted: never print an embedded credential.
+      process.stdout.write(redactSecrets(res.text.trim()).text + "\n");
       process.stdout.write(`\n[${agent.name}] ${formatTokens(res.inputTokens + res.outputTokens)} tokens · ${formatUsd(res.costUsd)}\n`);
     });
 }
@@ -494,7 +530,7 @@ function cmdSkill(args: string[]): void {
   if (sub === "list") {
     const skills = loop.list();
     if (skills.length === 0) {
-      process.stdout.write("No skill proposals yet. Run: forge learn <session.jsonl>\n");
+      process.stdout.write("No skill proposals yet. Run: anvil learn <session.jsonl>\n");
       return;
     }
     for (const s of skills) {
@@ -528,7 +564,7 @@ function cmdLearn(args: string[]): void {
     allowPositionals: true,
   });
   const file = positionals[0];
-  if (!file) die("learn requires a session log: forge learn examples/session-log.jsonl");
+  if (!file) die("learn requires a session log: anvil learn examples/session-log.jsonl");
 
   const events = parseJsonl(readTextFile(file));
   const min = Math.max(1, parseInt(values.min ?? "2", 10) || 2);
@@ -563,7 +599,7 @@ function cmdLearn(args: string[]): void {
     process.stdout.write(`  ${c.id}  ${c.name}\n`);
   }
   if (result.created.length) {
-    process.stdout.write(`\nReview & install with:\n  forge skill list\n  forge skill approve <id>\n`);
+    process.stdout.write(`\nReview & install with:\n  anvil skill list\n  anvil skill approve <id>\n`);
   }
 }
 
@@ -661,7 +697,7 @@ async function cmdCi(args: string[]): Promise<void> {
     process.stdout.write("\n");
   }
 
-  process.stdout.write(failed ? "\nforge ci: FAILED\n" : "\nforge ci: PASSED\n");
+  process.stdout.write(failed ? "\nanvil ci: FAILED\n" : "\nanvil ci: PASSED\n");
   process.exit(failed ? 1 : 0);
 }
 
@@ -687,7 +723,7 @@ function cmdGraph(args: string[]): void {
     allowPositionals: true,
   });
   const file = positionals[0];
-  if (!file) die("graph requires a workflow file: forge graph workflows/example-feature.json");
+  if (!file) die("graph requires a workflow file: anvil graph workflows/example-feature.json");
 
   const wf = readJson<WorkflowDef>(file);
   const a = analyzeDag(wf);
@@ -721,7 +757,7 @@ function cmdPolicy(args: string[]): void {
     for (const r of rules) {
       process.stdout.write(`  [${r.effect.padEnd(17)}] ${r.id.padEnd(28)} ${r.description}\n`);
     }
-    process.stdout.write(`\nCheck an action with: forge policy check --command "rm -rf /"\n`);
+    process.stdout.write(`\nCheck an action with: anvil policy check --command "rm -rf /"\n`);
     return;
   }
 
@@ -766,7 +802,7 @@ function cmdMemory(args: string[]): void {
 
   if (sub === "add") {
     const text = positionals.slice(1).join(" ");
-    if (!text) die("memory add requires text: forge memory add \"prefer strict mode\" --kind preference");
+    if (!text) die("memory add requires text: anvil memory add \"prefer strict mode\" --kind preference");
     const kind = (["fact", "preference", "instruction", "pattern"] as const).includes(
       values.kind as "fact",
     ) ? (values.kind as "fact" | "preference" | "instruction" | "pattern") : "fact";
@@ -778,7 +814,7 @@ function cmdMemory(args: string[]): void {
   if (sub === "list") {
     const all = store.all();
     if (!all.length) {
-      process.stdout.write("Memory is empty. Add one with: forge memory add \"...\"\n");
+      process.stdout.write("Memory is empty. Add one with: anvil memory add \"...\"\n");
       return;
     }
     process.stdout.write(`Memory (${all.length})\n\n`);
@@ -832,7 +868,7 @@ function cmdCheckpoint(args: string[]): void {
     if (!cp) die(`checkpoint not found: ${id}`);
     process.stdout.write(`${cp.id}  ${cp.workflow}  (${cp.savedAt})\n\n`);
     for (const [id2, r] of Object.entries(cp.completed)) {
-      process.stdout.write(`  ✔ ${id2.padEnd(18)} ${r.output.slice(0, 60)}\n`);
+      process.stdout.write(`  ✔ ${id2.padEnd(18)} ${redactSecrets(r.output).text.slice(0, 60)}\n`);
     }
     return;
   }
@@ -862,10 +898,178 @@ function cmdHooks(args: string[]): void {
   }
 }
 
+function reviewFile(): string {
+  return join(process.cwd(), STATE_DIR, "review.json");
+}
+
+function loadReviewQueue(): ReviewItem[] {
+  const f = reviewFile();
+  if (!existsSync(f)) return [];
+  try {
+    return JSON.parse(readTextFile(f)) as ReviewItem[];
+  } catch {
+    return [];
+  }
+}
+
+function saveReviewQueue(items: ReviewItem[]): void {
+  const f = reviewFile();
+  mkdirSync(dirname(f), { recursive: true });
+  writeFileSync(f, JSON.stringify(items, null, 2) + "\n", "utf8");
+}
+
+async function cmdBenchmark(args: string[]): Promise<void> {
+  const { values, positionals } = parseArgs({
+    args,
+    options: {
+      provider: { type: "string", default: "mock" },
+      agent: { type: "string" },
+      trials: { type: "string", default: "1" },
+      graders: { type: "string" },
+      label: { type: "string" },
+      config: { type: "string", default: "configs" },
+      compare: { type: "string" },
+      json: { type: "boolean", default: false },
+    },
+    allowPositionals: true,
+  });
+  const file = positionals[0];
+  if (!file) die("benchmark requires a dataset: anvil benchmark evals/feature.dataset.json");
+
+  const dataset = readJson<Array<{ id: string; input: string; expected: string; tag?: string }>>(file);
+  if (!Array.isArray(dataset)) die(`benchmark dataset must be a JSON array: ${file}`);
+  for (const c of dataset) {
+    if (!c.id || typeof c.input !== "string" || typeof c.expected !== "string") {
+      die(`invalid benchmark case: ${JSON.stringify(c).slice(0, 100)}`);
+    }
+  }
+
+  const provider = pickProvider(values.provider ?? "mock");
+  let system: string | undefined;
+  if (values.agent) {
+    const plugins = loadConfig(resolve(values.config ?? "configs"));
+    const agent = plugins.find((p) => p.kind === "agent" && p.name === values.agent);
+    if (!agent) die(`agent not found: ${values.agent}`);
+    system = agent.body;
+  }
+
+  const report = await runBenchmark({
+    dataset,
+    label: values.label ?? values.agent ?? values.provider ?? "mock",
+    trials: Math.max(1, parseInt(values.trials ?? "1", 10) || 1),
+    graders: values.graders ? values.graders.split(",").map((s) => s.trim()) : ["contains"],
+    run: async (input) => {
+      const res = await provider.complete({
+        system,
+        messages: [{ role: "user", content: input }],
+        maxTokens: 512,
+      });
+      return {
+        text: res.text,
+        inputTokens: res.inputTokens,
+        outputTokens: res.outputTokens,
+        costUsd: res.costUsd,
+        // Every adapter computes cost from a local pricing table (or reports 0
+        // for local inference); none return a billed amount.
+        costIsEstimate: true,
+      };
+    },
+  });
+
+  // Persist the report and queue borderline cases for a human.
+  const outDir = join(process.cwd(), STATE_DIR, "benchmarks");
+  mkdirSync(outDir, { recursive: true });
+  // A user-supplied label becomes a filename; strip separators so it cannot
+  // escape the benchmarks directory.
+  const safeLabel = report.label.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "") || "benchmark";
+  const outFile = join(outDir, `${safeLabel}-${Date.now()}.json`);
+  writeFileSync(outFile, JSON.stringify(report, null, 2) + "\n", "utf8");
+  const queue = loadReviewQueue();
+  queue.push(...report.reviewQueue.filter((r) => !queue.some((q) => q.caseId === r.caseId && q.status === "pending")));
+  saveReviewQueue(queue);
+
+  if (values.json) {
+    process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+  } else {
+    process.stdout.write(`\n${formatBenchmark(report)}\n\nSaved: ${outFile}\n`);
+  }
+
+  if (values.compare) {
+    const baseline = readJson<BenchmarkReport>(values.compare);
+    const cmp = compareBenchmarks(baseline, report);
+    process.stdout.write(`\nvs ${cmp.before}:\n`);
+    process.stdout.write(`  pass@1 delta:    ${cmp.passDelta >= 0 ? "+" : ""}${cmp.passDelta.toFixed(3)}\n`);
+    process.stdout.write(`  latency delta:   ${cmp.latencyDeltaMs >= 0 ? "+" : ""}${cmp.latencyDeltaMs.toFixed(0)} ms\n`);
+    process.stdout.write(`  cost delta:      $${cmp.costDelta >= 0 ? "+" : ""}${cmp.costDelta.toFixed(4)}\n`);
+    process.stdout.write(`  improved:        ${cmp.improved.join(", ") || "(none)"}\n`);
+    process.stdout.write(`  regressed:       ${cmp.regressed.join(", ") || "(none)"}\n`);
+    process.exit(cmp.regressed.length > 0 ? 1 : 0);
+  }
+}
+
+function cmdReview(args: string[]): void {
+  const sub = args[0] ?? "list";
+  const queue = loadReviewQueue();
+  if (sub === "list") {
+    if (!queue.length) {
+      process.stdout.write("Review queue is empty. Run a benchmark to populate it.\n");
+      return;
+    }
+    process.stdout.write(`Human review queue (${queue.length})\n\n`);
+    for (const item of queue) {
+      process.stdout.write(`  [${item.status.padEnd(8)}] ${item.caseId}  ${item.reason}\n`);
+      process.stdout.write(`    expected: ${item.expected.slice(0, 70)}\n`);
+      process.stdout.write(`    output:   ${redactSecrets(item.output).text.slice(0, 70)}\n`);
+    }
+    return;
+  }
+  if (sub === "approve" || sub === "reject") {
+    const id = args[1];
+    if (!id) die(`review ${sub} requires a case id`);
+    const item = queue.find((q) => q.caseId === id && q.status === "pending");
+    if (!item) die(`no pending review for case ${id}`);
+    item.status = sub === "approve" ? "approved" : "rejected";
+    item.decidedAt = new Date().toISOString();
+    item.decidedBy = process.env.USER ?? process.env.USERNAME ?? "local";
+    saveReviewQueue(queue);
+    process.stdout.write(`${id} → ${item.status}\n`);
+    return;
+  }
+  die(`unknown review subcommand: ${sub}`);
+}
+
+function cmdPermissions(args: string[]): void {
+  const { values, positionals } = parseArgs({
+    args,
+    options: { tool: { type: "string" }, action: { type: "string" }, resource: { type: "string" } },
+    allowPositionals: true,
+  });
+  const sub = positionals[0] ?? "list";
+  const p = Permissions.safeDefaults();
+
+  if (sub === "list") {
+    process.stdout.write(`\nPermission model: default DENY (least privilege)\n\n`);
+    process.stdout.write(`Granted:\n`);
+    for (const g of p.list()) {
+      process.stdout.write(`  ${g.tool.padEnd(12)} ${g.actions.join(", ").padEnd(20)} resources: ${(g.resources ?? ["*"]).join(", ")}\n`);
+    }
+    process.stdout.write(`\nAlways require explicit approval:\n  exec, write, delete, network, push, force-push\n`);
+    process.stdout.write(`\nCheck an action: anvil permissions check --tool bash --action exec\n`);
+    return;
+  }
+  if (sub === "check") {
+    if (!values.tool || !values.action) die("permissions check needs --tool and --action");
+    const d = p.check({ tool: values.tool, action: values.action, resource: values.resource });
+    process.stdout.write(`\n${d.allowed ? "ALLOWED" : d.needsApproval ? "NEEDS APPROVAL" : "DENIED"}\n${d.reason}\n(rule: ${d.rule})\n`);
+    process.exit(d.allowed ? 0 : d.needsApproval ? 2 : 1);
+  }
+  die(`unknown permissions subcommand: ${sub}`);
+}
+
 function cmdValidate(args: string[]): void {
   const { positionals } = parseArgs({ args, allowPositionals: true });
   const file = positionals[0];
-  if (!file) die("validate requires a workflow file: forge validate workflows/example-feature.json");
+  if (!file) die("validate requires a workflow file: anvil validate workflows/example-feature.json");
   const wf = readJson<WorkflowDef>(file);
   const report = validateWorkflowDetailed(wf);
   process.stdout.write(`\nValidation: ${file}\n\n${formatReport(report)}\n`);
@@ -876,7 +1080,7 @@ function cmdEvalDiff(args: string[]): void {
   const { positionals } = parseArgs({ args, allowPositionals: true });
   const [beforeFile, afterFile] = positionals;
   if (!beforeFile || !afterFile) {
-    die("eval-diff requires two saved eval results: forge eval-diff before.json after.json");
+    die("eval-diff requires two saved eval results: anvil eval-diff before.json after.json");
   }
   const before = readJson<Parameters<typeof diffEvals>[0]>(beforeFile);
   const after = readJson<Parameters<typeof diffEvals>[1]>(afterFile);
@@ -909,7 +1113,7 @@ async function cmdCompare(args: string[]): Promise<void> {
     allowPositionals: true,
   });
   const file = positionals[0];
-  if (!file) die("compare requires a dataset file: forge compare evals/feature.dataset.json --agent-a a --agent-b b");
+  if (!file) die("compare requires a dataset file: anvil compare evals/feature.dataset.json --agent-a a --agent-b b");
   const agentA = values["agent-a"];
   const agentB = values["agent-b"];
   if (!agentA || !agentB) die("compare needs --agent-a and --agent-b");
@@ -961,7 +1165,7 @@ function cmdStatus(): void {
   const evals = store.listEvals();
   const skills = store.listSkills();
 
-  process.stdout.write(`forge status  (store: ${store.dir})\n`);
+  process.stdout.write(`anvil status  (store: ${store.dir})\n`);
   process.stdout.write(`\nRuns (${runs.length})\n`);
   for (const r of runs.slice(-5)) {
     process.stdout.write(`  ${r.status.padEnd(8)} ${r.workflow.padEnd(20)} ${formatTokens(r.inputTokens + r.outputTokens)} · ${formatUsd(r.costUsd)}\n`);
@@ -975,4 +1179,6 @@ function cmdStatus(): void {
   process.stdout.write(`\nSkills: ${byStatus.proposed} proposed · ${byStatus.installed} installed · ${byStatus.rejected} rejected\n`);
 }
 
-main().catch((e) => die(e instanceof Error ? e.stack ?? e.message : String(e)));
+// User-facing CLI: report the error, not a stack trace. Debugging details are
+// available from the thrown Error itself when running the modules in tests.
+main().catch((e) => die(e instanceof Error ? e.message : String(e)));

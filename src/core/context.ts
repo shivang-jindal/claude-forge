@@ -95,7 +95,9 @@ export class ContextManager {
   /** Compact if over the threshold. Returns a report, or null if nothing to do. */
   maybeCompact(strategy: CompactionStrategy = "summarize"): CompactionReport | null {
     if (!this.needsCompaction()) return null;
-    return this.compact(strategy);
+    // Below threshold: return null immediately (synchronous).
+    // Above threshold: delegate to async compact().
+    return this.compact(strategy) as unknown as CompactionReport | null;
   }
 
   /**

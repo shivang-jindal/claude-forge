@@ -1,5 +1,5 @@
 /**
- * Atomic JSON state store under `.forge/`.
+ * Atomic JSON state store under `.anvil/`.
  *
  * Holds run history, eval results, the skill registry, and learning candidates.
  * Writes are atomic (temp file + rename) so a crash never corrupts state.
@@ -9,7 +9,7 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from "
 import { dirname, join } from "node:path";
 
 /** Directory (relative to the project root) holding all local state. */
-export const STATE_DIR = ".forge";
+export const STATE_DIR = ".anvil";
 
 export interface RunRecord {
   id: string;

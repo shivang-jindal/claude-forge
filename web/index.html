@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>anvil — visual workflow builder</title>
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<header>
+  <div class="brand">⚒ anvil <small>visual workflow builder</small></div>
+  <div class="toolbar">
+    <label>Name <input id="wfName" value="untitled" /></label>
+    <button id="btnNew">New</button>
+    <button id="btnLoad">Load…</button>
+    <button id="btnSave">Save</button>
+    <button id="btnValidate">Validate</button>
+    <button id="btnPreview">Preview JSON</button>
+    <button id="btnRun" class="primary">Run</button>
+  </div>
+</header>
+
+<main>
+  <section class="left">
+    <div class="panel-head">
+      <span>DAG canvas — click a node, then click another to add a dependency</span>
+      <span id="linkHint" class="hint"></span>
+    </div>
+    <div id="canvas" class="canvas">
+      <svg id="edges"></svg>
+      <div id="nodes"></div>
+    </div>
+    <div class="canvas-tools">
+      <button id="btnAdd">+ Add node</button>
+      <button id="btnLink">Link from selected</button>
+      <button id="btnClearLink">Cancel link</button>
+    </div>
+  </section>
+
+  <section class="right">
+    <div class="tabs">
+      <button data-tab="inspect" class="active">Inspector</button>
+      <button data-tab="output">Output</button>
+      <button data-tab="history">Runs</button>
+      <button data-tab="compare">Compare</button>
+    </div>
+
+    <div id="tab-inspect" class="tab active">
+      <div id="inspectorEmpty" class="muted">Select a node to edit it.</div>
+      <div id="inspector" hidden>
+        <label>id <input id="fId" /></label>
+        <label>agent <input id="fAgent" placeholder="optional" /></label>
+        <label>prompt <textarea id="fPrompt" rows="4"></textarea></label>
+        <label>needs <input id="fNeeds" value="" disabled /></label>
+        <div class="row">
+          <label>retries <input id="fRetries" type="number" min="0" value="0" /></label>
+          <label>timeout ms <input id="fTimeout" type="number" min="0" value="0" /></label>
+        </div>
+        <button id="btnDelete" class="danger">Delete node</button>
+      </div>
+      <div class="wf-fields">
+        <h4>Workflow</h4>
+        <label>description <input id="fDesc" /></label>
+        <label>concurrency <input id="fConcurrency" type="number" min="1" value="4" /></label>
+        <label>max tokens <input id="fBudget" type="number" min="0" value="200000" /></label>
+      </div>
+    </div>
+
+    <div id="tab-output" class="tab">
+      <pre id="output">No run yet.</pre>
+    </div>
+
+    <div id="tab-history" class="tab">
+      <div id="history" class="muted">Loading…</div>
+    </div>
+
+    <div id="tab-compare" class="tab">
+      <label>Run A <select id="runA"></select></label>
+      <label>Run B <select id="runB"></select></label>
+      <button id="btnCompare">Compare</button>
+      <pre id="compareOut"></pre>
+    </div>
+  </section>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>

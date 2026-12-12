@@ -152,7 +152,7 @@ test("README: policy check verdicts are the documented ones", () => {
 });
 
 test("README: memory add/list/search round-trip works", () => {
-  const file = join(mkdtempSync(join(tmpdir(), "forge-readme-")), "memory.json");
+  const file = join(mkdtempSync(join(tmpdir(), "anvil-readme-")), "memory.json");
   const store = new MemoryStore(file);
   store.add("preference", "Prefer strict TypeScript", ["typescript"]);
   assert.equal(store.all().length, 1);

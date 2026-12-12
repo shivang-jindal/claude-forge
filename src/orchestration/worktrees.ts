@@ -17,10 +17,10 @@ const execFileAsync = promisify(execFile);
 export interface WorktreeOptions {
   /** Repo root (where .git lives). */
   root: string;
-  /** Directory to place worktrees in (must be gitignored). Default `<root>/.forge/worktrees`. */  baseDir?: string;
+  /** Directory to place worktrees in (must be gitignored). Default `<root>/.anvil/worktrees`. */  baseDir?: string;
   /** Branch base. Default: current HEAD. */
   base?: string;
-  /** Branch name prefix. Default "forge". */
+  /** Branch name prefix. Default "anvil". */
   prefix?: string;
 }
 
@@ -34,7 +34,7 @@ export class WorktreeManager {
     this.root = resolve(opts.root);
     this.baseDir = opts.baseDir ?? join(this.root, STATE_DIR, "worktrees");
     this.base = opts.base;
-    this.prefix = opts.prefix ?? "forge";
+    this.prefix = opts.prefix ?? "anvil";
   }
 
   private async git(args: string[], cwd = this.root): Promise<string> {

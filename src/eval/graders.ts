@@ -70,7 +70,7 @@ export const graders: Record<string, Grader> = {
   },
 
   /** Runs a shell command; exit code 0 = pass. Output/expected are passed as
-   *  FORGE_OUTPUT / FORGE_EXPECTED env vars (cross-platform safe), and the
+   *  ANVIL_OUTPUT / ANVIL_EXPECTED env vars (cross-platform safe), and the
    *  {{output}} / {{expected}} placeholders are substituted with
    *  platform-correct quoting. */
   "test-command": async (output, expected, ctx) => {
@@ -84,7 +84,7 @@ export const graders: Record<string, Grader> = {
       await execAsync(rendered, {
         cwd: opts.cwd ? String(opts.cwd) : process.cwd(),
         timeout: 30_000,
-        env: { ...process.env, FORGE_OUTPUT: output, FORGE_EXPECTED: expected },
+        env: { ...process.env, ANVIL_OUTPUT: output, ANVIL_EXPECTED: expected },
       });
       return { passed: true, score: 1 };
     } catch (err) {
@@ -94,7 +94,7 @@ export const graders: Record<string, Grader> = {
   },
 
   /** LLM-as-judge against a rubric. Deterministic fallback when no provider. */
-  "llm-judge": async (output, expected, ctx) => {
+  "llm-judge": async (output, expected, ctx): Promise<GradeResult> => {
     const rubric = String(ctx?.opts?.rubric ?? "The output correctly and completely answers the expected result.");
     const provider = ctx?.provider;
     if (!provider) {
@@ -104,7 +104,8 @@ export const graders: Record<string, Grader> = {
       const tokens = e.split(/\s+/).filter((t) => t.length > 3);
       const hits = tokens.filter((t) => o.includes(t)).length;
       const score = tokens.length ? hits / tokens.length : o.includes(e) ? 1 : 0;
-      return { passed: score >= 0.5, score, reason: `offline judge overlap=${score.toFixed(2)}` };
+      const reason: string = `offline judge overlap=${score.toFixed(2)}`;
+      return { passed: score >= 0.5, score, reason };
     }
     const prompt =
       `Rubric: ${rubric}\n\nExpected: ${expected}\n\nOutput:\n${output}\n\n` +
@@ -119,7 +120,7 @@ export const graders: Record<string, Grader> = {
       return {
         passed: parsed.passed,
         score: typeof parsed.score === "number" ? parsed.score : parsed.passed ? 1 : 0,
-        reason: parsed.reason,
+        reason: typeof parsed.reason === "string" ? parsed.reason : undefined,
       };
     }
     return { passed: false, score: 0, reason: "llm-judge returned unparseable output" };
@@ -218,7 +219,7 @@ export function resolveGrader(spec: GraderSpec): Grader {
 
 /** Platform-correct shell quoting for inline `{{output}}` substitution.
  *  On Windows (cmd.exe) there's no perfect escape, so the env-var form
- *  (FORGE_OUTPUT / FORGE_EXPECTED) is the robust option; this is best-effort. */
+ *  (ANVIL_OUTPUT / ANVIL_EXPECTED) is the robust option; this is best-effort. */
 function shellQuote(s: string): string {
   if (process.platform === "win32") {
     return `"${s.replaceAll('"', '\\"')}"`;

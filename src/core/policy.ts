@@ -1,9 +1,9 @@
 /**
  * Declarative guardrail / policy engine.
  *
- * ECC has a `security` rule file (prose). forge has an *enforceable* policy
+ * ECC has a `security` rule file (prose). anvil has an *enforceable* policy
  * engine: rules inspect a planned action (tool, command, path, content) and
- * return `deny`, `require-approval`, or allow. The engine, CLI (`forge policy`),
+ * return `deny`, `require-approval`, or allow. The engine, CLI (`anvil policy`),
  * and `tool:pre` hook can all consult this before anything destructive runs.
  */
 

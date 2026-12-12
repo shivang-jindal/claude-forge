@@ -44,7 +44,7 @@ function git(dir: string, ...args: string[]): string {
 }
 
 function makeRepo(): string {
-  const dir = mkdtempSync(join(tmpdir(), "forge-wt-"));
+  const dir = mkdtempSync(join(tmpdir(), "anvil-wt-"));
   git(dir, "init");
   git(dir, "config", "user.email", "t@example.com");
   git(dir, "config", "user.name", "Test");

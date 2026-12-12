@@ -1,11 +1,14 @@
-/** Structured, level-aware logger. Silent unless FORGE_LOG is set (or in tests). */
+/** Structured, level-aware logger. Silent unless ANVIL_LOG is set (or in tests).
+ *  Every line is passed through secret redaction before it reaches a stream. */
+
+import { redactSecrets } from "./redact.ts";
 
 type Level = "debug" | "info" | "warn" | "error";
 
 const LEVEL_ORDER: Record<Level, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
 function threshold(): number {
-  const env = process.env.FORGE_LOG ?? (process.env.NODE_ENV === "test" ? "silent" : "info");
+  const env = process.env.ANVIL_LOG ?? (process.env.NODE_ENV === "test" ? "silent" : "info");
   if (env === "silent") return Infinity;
   return LEVEL_ORDER[env as Level] ?? 20;
 }
@@ -24,9 +27,10 @@ function emit(level: Level, msg: string, extra?: unknown): void {
   if (LEVEL_ORDER[level] < threshold()) return;
   const useColor = Boolean(process.stdout.isTTY);
   const tag = useColor ? COLORS[level] + "[" + level + "]" + RESET : "[" + level + "]";
-  const line = tag + " " + msg;
+  const raw = extra !== undefined ? msg + " " + JSON.stringify(extra) : msg;
+  const line = tag + " " + redactSecrets(raw).text;
   const stream = level === "error" || level === "warn" ? process.stderr : process.stdout;
-  stream.write(extra !== undefined ? line + " " + JSON.stringify(extra) + "\n" : line + "\n");
+  stream.write(line + "\n");
 }
 
 export const log = {
