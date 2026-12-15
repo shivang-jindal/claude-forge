@@ -61,18 +61,23 @@ function render() {
     canvas.appendChild(el);
   }
 
-  const byId = new Map(wf.steps.map((s) => [s.id, s]));
   for (const s of wf.steps) {
     for (const dep of s.needs || []) {
       const a = positions[dep], b = positions[s.id];
       if (!a || !b) continue;
-      const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-      line.setAttribute("x1", a.x + NODE_W); line.setAttribute("y1", a.y + NODE_H / 2);
-      line.setAttribute("x2", b.x); line.setAttribute("y2", b.y + NODE_H / 2);
-      line.setAttribute("stroke", "#58a6ff"); line.setAttribute("stroke-width", "1.5");
-      svg.appendChild(line);
+      const x1 = a.x + NODE_W, y1 = a.y + NODE_H / 2;
+      const x2 = b.x, y2 = b.y + NODE_H / 2;
+      const dx = Math.max(32, Math.abs(x2 - x1) * 0.45);
+      const edge = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      edge.setAttribute("d", `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`);
+      edge.setAttribute("class", "edge" + (selected === s.id || selected === dep ? " is-active" : ""));
+      svg.appendChild(edge);
     }
   }
+  const edgeCount = wf.steps.reduce((n, s) => n + (s.needs?.length || 0), 0);
+  $("canvasStats").textContent =
+    `${wf.steps.length} ${wf.steps.length === 1 ? "step" : "steps"} · ` +
+    `${edgeCount} ${edgeCount === 1 ? "edge" : "edges"}`;
   $("linkHint").textContent = linking ? `Linking from "${linking}" — click a target node` : "";
   renderInspector();
 }
@@ -248,7 +253,11 @@ async function api(path, options = {}) {
 }
 
 function show(tab) {
-  document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  document.querySelectorAll(".tabs button").forEach((b) => {
+    const active = b.dataset.tab === tab;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", String(active));
+  });
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.id === `tab-${tab}`));
 }
 
@@ -305,43 +314,75 @@ function bindToolbar() {
     $("output").textContent = JSON.stringify(canonical(), null, 2);
   });
   $("btnRun").addEventListener("click", async () => {
+    const btn = $("btnRun");
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
     show("output");
-    $("output").textContent = "Running…";
+    $("output").innerHTML = '<span class="spinner" aria-hidden="true"></span> <span class="muted">Running workflow…</span>';
     try {
       const r = await api("/api/run", { method: "POST", body: JSON.stringify(canonical()) });
       lastResult = r;
       const p = r.provenance || {};
       $("output").innerHTML =
-        `<span class="${r.status === "success" ? "ok" : "bad"}">${r.status.toUpperCase()}</span>\n` +
+        `<span class="${statusClass(r.status)}">${r.status.toUpperCase()}</span>\n` +
         `run id: ${p.runId || "-"}\n` +
         `tokens: ${p.totals?.inputTokens || 0} in / ${p.totals?.outputTokens || 0} out\n` +
         `cost: $${(p.totals?.costUsd || 0).toFixed(4)} ${p.totals?.costIsEstimate ? "(ESTIMATE - not billed)" : "(provider-reported)"}\n\n` +
-        (r.steps || []).map((s) => `${s.status === "success" ? "✔" : "✖"} ${s.id} (${s.durationMs}ms)${s.error ? " — " + s.error : ""}`).join("\n") +
+        (r.steps || []).map((s) => `${s.status === "success" ? "[ok]  " : "[fail]"} ${s.id} (${s.durationMs}ms)${s.error ? " — " + s.error : ""}`).join("\n") +
         `\n\n--- trace ---\n${r.trace || ""}`;
       loadHistory();
-    } catch (e) { $("output").innerHTML = `<span class="bad">FAILED</span>\n${escapeHtml(e.message)}`; }
+    } catch (e) {
+      $("output").innerHTML = `<span class="bad">FAILED</span>\n${escapeHtml(e.message)}`;
+    } finally {
+      btn.disabled = false;
+      btn.removeAttribute("aria-busy");
+    }
   });
   document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
   $("btnCompare").addEventListener("click", async () => {
     const a = $("runA").value, b = $("runB").value;
     if (!a || !b) return;
-    const { runs } = await api("/api/runs");
-    const ra = runs.find((r) => String(r.id) === a), rb = runs.find((r) => String(r.id) === b);
-    if (!ra || !rb) return;
-    const fmt = (r) => `${r.status} · ${r.inputTokens + r.outputTokens} tokens · $${(r.costUsd || 0).toFixed(4)} · ${r.durationMs}ms`;
-    $("compareOut").textContent = `A: ${fmt(ra)}\nB: ${fmt(rb)}`;
+    if (a === b) { $("compareOut").textContent = "Pick two different runs."; return; }
+    try {
+      const { runs } = await api("/api/runs");
+      const ra = runs.find((r) => String(r.id) === a), rb = runs.find((r) => String(r.id) === b);
+      if (!ra || !rb) { $("compareOut").textContent = "Those runs are no longer available."; return; }
+      const fmt = (r) => `${r.status} · ${r.inputTokens + r.outputTokens} tokens · $${(r.costUsd || 0).toFixed(4)} · ${r.durationMs}ms`;
+      $("compareOut").textContent = `A: ${fmt(ra)}\nB: ${fmt(rb)}`;
+    } catch (e) {
+      $("compareOut").innerHTML = `<span class="bad">Compare failed</span>\n${escapeHtml(e.message)}`;
+    }
   });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && linking) { linking = null; render(); }
+  });
+}
+
+function statusClass(status) {
+  return status === "success" ? "ok" : status === "failed" ? "bad" : "warn";
 }
 
 async function loadHistory() {
   try {
     const { runs } = await api("/api/runs");
-    $("history").innerHTML = runs.slice(-10).reverse().map((r) =>
-      `<div><span class="${r.status === "success" ? "ok" : "bad"}">${r.status}</span> ` +
-      `${escapeHtml(r.workflow)} · ${r.durationMs}ms · $${(r.costUsd || 0).toFixed(4)}</div>`).join("") || "No runs yet.";
-    const opts = runs.slice(-10).map((r) => `<option value="${escapeHtml(String(r.id))}">${escapeHtml(String(r.id))} — ${escapeHtml(r.workflow)}</option>`).join("");
+    const recent = runs.slice(-10);
+    $("history").innerHTML = recent.length
+      ? recent.slice().reverse().map((r) =>
+        `<div class="run-row">` +
+        `<span class="run-status ${statusClass(r.status)}">${escapeHtml(r.status)}</span>` +
+        `<span class="run-name">${escapeHtml(r.workflow)}</span>` +
+        `<span class="run-meta">${r.durationMs}ms · $${(r.costUsd || 0).toFixed(4)}</span>` +
+        `</div>`).join("")
+      : `<div class="empty-state"><p>No runs yet.</p><p class="empty-sub">Run a workflow to see results here.</p></div>`;
+    const opts = recent.map((r) => `<option value="${escapeHtml(String(r.id))}">${escapeHtml(String(r.id))} — ${escapeHtml(r.workflow)}</option>`).join("")
+      || `<option value="">No runs yet</option>`;
     $("runA").innerHTML = opts; $("runB").innerHTML = opts;
-  } catch { $("history").textContent = "Could not load runs."; }
+    $("btnCompare").disabled = recent.length < 2;
+  } catch {
+    $("history").innerHTML = `<span class="bad">Could not load runs.</span>`;
+    $("btnCompare").disabled = true;
+  }
 }
 
 bindInspector();

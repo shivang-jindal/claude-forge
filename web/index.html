@@ -3,81 +3,111 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="dark" />
 <title>anvil — visual workflow builder</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23121518'/%3E%3Ctext x='16' y='22' font-family='monospace' font-size='18' font-weight='700' fill='%23e2a55a' text-anchor='middle'%3Ea%3C/text%3E%3C/svg%3E" />
 <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-<header>
-  <div class="brand">⚒ anvil <small>visual workflow builder</small></div>
-  <div class="toolbar">
-    <label>Name <input id="wfName" value="untitled" /></label>
-    <button id="btnNew">New</button>
-    <button id="btnLoad">Load…</button>
-    <button id="btnSave">Save</button>
-    <button id="btnValidate">Validate</button>
-    <button id="btnPreview">Preview JSON</button>
-    <button id="btnRun" class="primary">Run</button>
+<header class="app-header">
+  <div class="brand">
+    <svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 9h10.5L18 6.5V11l-4.5 1H3z" />
+      <path d="M10 12v3.5" />
+      <path d="M7.5 18.5h7L16 21H6z" />
+    </svg>
+    <span class="brand-name">anvil</span>
+    <span class="brand-sub">visual workflow builder</span>
+  </div>
+
+  <div class="toolbar" role="toolbar" aria-label="Workflow actions">
+    <label class="field field-inline">
+      <span class="field-label">name</span>
+      <input id="wfName" value="untitled" spellcheck="false" autocomplete="off" />
+    </label>
+    <div class="toolbar-group">
+      <button id="btnNew" type="button" title="New workflow">New</button>
+      <button id="btnLoad" type="button" title="Load a workflow from workflows/">Load…</button>
+      <button id="btnSave" type="button" title="Save workflow to workflows/">Save</button>
+    </div>
+    <div class="toolbar-group">
+      <button id="btnValidate" type="button" title="Validate the workflow">Validate</button>
+      <button id="btnPreview" type="button" title="Preview workflow JSON">Preview JSON</button>
+    </div>
+    <button id="btnRun" class="primary" type="button" title="Run the workflow">Run</button>
   </div>
 </header>
 
 <main>
-  <section class="left">
+  <section class="left" aria-label="Workflow canvas">
     <div class="panel-head">
-      <span>DAG canvas — click a node, then click another to add a dependency</span>
-      <span id="linkHint" class="hint"></span>
+      <span class="panel-title">Canvas</span>
+      <span class="panel-hint">click a node, then another to add a dependency</span>
+      <span id="linkHint" class="hint" role="status"></span>
     </div>
     <div id="canvas" class="canvas">
-      <svg id="edges"></svg>
+      <svg id="edges" aria-hidden="true"></svg>
       <div id="nodes"></div>
     </div>
     <div class="canvas-tools">
-      <button id="btnAdd">+ Add node</button>
-      <button id="btnLink">Link from selected</button>
-      <button id="btnClearLink">Cancel link</button>
+      <div class="toolbar-group">
+        <button id="btnAdd" type="button">+ Add node</button>
+        <button id="btnLink" type="button">Link from selected</button>
+        <button id="btnClearLink" type="button">Cancel link</button>
+      </div>
+      <span id="canvasStats" class="canvas-stats"></span>
     </div>
   </section>
 
-  <section class="right">
-    <div class="tabs">
-      <button data-tab="inspect" class="active">Inspector</button>
-      <button data-tab="output">Output</button>
-      <button data-tab="history">Runs</button>
-      <button data-tab="compare">Compare</button>
+  <section class="right" aria-label="Inspector">
+    <div class="tabs" role="tablist" aria-label="Panels">
+      <button data-tab="inspect" class="active" type="button" role="tab" aria-selected="true">Inspector</button>
+      <button data-tab="output" type="button" role="tab" aria-selected="false">Output</button>
+      <button data-tab="history" type="button" role="tab" aria-selected="false">Runs</button>
+      <button data-tab="compare" type="button" role="tab" aria-selected="false">Compare</button>
     </div>
 
-    <div id="tab-inspect" class="tab active">
-      <div id="inspectorEmpty" class="muted">Select a node to edit it.</div>
+    <div id="tab-inspect" class="tab active" role="tabpanel" aria-label="Inspector">
+      <div id="inspectorEmpty" class="empty-state">
+        <p>Select a node to edit it.</p>
+        <p class="empty-sub">Or add one from the canvas toolbar.</p>
+      </div>
       <div id="inspector" hidden>
-        <label>id <input id="fId" /></label>
-        <label>agent <input id="fAgent" placeholder="optional" /></label>
-        <label>prompt <textarea id="fPrompt" rows="4"></textarea></label>
-        <label>needs <input id="fNeeds" value="" disabled /></label>
-        <div class="row">
-          <label>retries <input id="fRetries" type="number" min="0" value="0" /></label>
-          <label>timeout ms <input id="fTimeout" type="number" min="0" value="0" /></label>
+        <div class="section-head">Step</div>
+        <label class="field"><span class="field-label">id</span><input id="fId" /></label>
+        <label class="field"><span class="field-label">agent</span><input id="fAgent" placeholder="optional" /></label>
+        <label class="field"><span class="field-label">prompt</span><textarea id="fPrompt" rows="4"></textarea></label>
+        <label class="field"><span class="field-label">needs</span><input id="fNeeds" value="" disabled /></label>
+        <div class="field-row">
+          <label class="field"><span class="field-label">retries</span><input id="fRetries" type="number" min="0" value="0" /></label>
+          <label class="field"><span class="field-label">timeout ms</span><input id="fTimeout" type="number" min="0" value="0" /></label>
         </div>
-        <button id="btnDelete" class="danger">Delete node</button>
+        <button id="btnDelete" class="danger" type="button">Delete node</button>
       </div>
       <div class="wf-fields">
-        <h4>Workflow</h4>
-        <label>description <input id="fDesc" /></label>
-        <label>concurrency <input id="fConcurrency" type="number" min="1" value="4" /></label>
-        <label>max tokens <input id="fBudget" type="number" min="0" value="200000" /></label>
+        <div class="section-head">Workflow</div>
+        <label class="field"><span class="field-label">description</span><input id="fDesc" /></label>
+        <div class="field-row">
+          <label class="field"><span class="field-label">concurrency</span><input id="fConcurrency" type="number" min="1" value="4" /></label>
+          <label class="field"><span class="field-label">max tokens</span><input id="fBudget" type="number" min="0" value="200000" /></label>
+        </div>
       </div>
     </div>
 
-    <div id="tab-output" class="tab">
-      <pre id="output">No run yet.</pre>
+    <div id="tab-output" class="tab" role="tabpanel" aria-label="Output">
+      <pre id="output" tabindex="0">No run yet.</pre>
     </div>
 
-    <div id="tab-history" class="tab">
-      <div id="history" class="muted">Loading…</div>
+    <div id="tab-history" class="tab" role="tabpanel" aria-label="Runs">
+      <div id="history" class="run-list"><span class="spinner" aria-hidden="true"></span><span class="muted">Loading runs…</span></div>
     </div>
 
-    <div id="tab-compare" class="tab">
-      <label>Run A <select id="runA"></select></label>
-      <label>Run B <select id="runB"></select></label>
-      <button id="btnCompare">Compare</button>
+    <div id="tab-compare" class="tab" role="tabpanel" aria-label="Compare">
+      <div class="compare-fields">
+        <label class="field"><span class="field-label">Run A</span><select id="runA"></select></label>
+        <label class="field"><span class="field-label">Run B</span><select id="runB"></select></label>
+      </div>
+      <button id="btnCompare" type="button" disabled>Compare</button>
       <pre id="compareOut"></pre>
     </div>
   </section>
