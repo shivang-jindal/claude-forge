@@ -64,7 +64,7 @@ export interface ProvenanceRecord {
   workflow: { name: string; hash: string; version?: string };
   provider: { name: string; model: string };
   inputsHash: string;
-  status: "success" | "failed" | "partial" | "running";
+  status: "success" | "failed" | "partial" | "cancelled" | "running";
   steps: StepProvenance[];
   totals: {
     inputTokens: number;

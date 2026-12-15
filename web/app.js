@@ -5,7 +5,8 @@ let wf = { name: "untitled", description: "", concurrency: 4, budget: { maxToken
 let positions = {};
 let selected = null;
 let linking = null;
-let lastResult = null;
+/** Id of the run currently being polled, if any. */
+let activeRun = null;
 // Set on mouseup after a real drag so the trailing click does not start/stop
 // a dependency link by accident.
 let suppressClick = false;
@@ -42,9 +43,8 @@ function autoLayout() {
 function render() {
   autoLayout();
   const canvas = $("nodes");
-  canvas.innerHTML = "";
-  const svg = $("edges");
-  svg.innerHTML = "";
+  // Keep the SVG layer in place; only the node elements are rebuilt.
+  canvas.querySelectorAll(".node").forEach((n) => n.remove());
 
   for (const s of wf.steps) {
     const p = positions[s.id] ?? { x: 20, y: 20 };
@@ -53,13 +53,47 @@ function render() {
     el.style.left = p.x + "px";
     el.style.top = p.y + "px";
     el.dataset.id = s.id;
+    el.tabIndex = 0;
+    el.setAttribute("role", "button");
+    el.setAttribute("aria-pressed", String(selected === s.id));
+    el.setAttribute("aria-label", `Step ${s.id}${s.agent ? ` (agent ${s.agent})` : ""}`);
     el.innerHTML = `<div class="nid">${escapeHtml(s.id)}</div>` +
       `<div class="nmeta">${escapeHtml(s.agent || "no agent")} · ${s.retries || 0} retries</div>` +
       `<div class="nprompt">${escapeHtml(typeof s.prompt === "string" ? s.prompt : "[function]")}</div>`;
     el.addEventListener("click", (e) => { e.stopPropagation(); onNodeClick(s.id); });
     el.addEventListener("mousedown", (e) => startDrag(e, s.id, el));
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onNodeClick(s.id); }
+    });
     canvas.appendChild(el);
   }
+
+  drawEdges();
+  $("canvas").classList.toggle("is-empty", wf.steps.length === 0);
+  const edgeCount = wf.steps.reduce((n, s) => n + (s.needs?.length || 0), 0);
+  $("canvasStats").textContent =
+    `${wf.steps.length} ${wf.steps.length === 1 ? "step" : "steps"} · ` +
+    `${edgeCount} ${edgeCount === 1 ? "edge" : "edges"}`;
+  $("linkHint").textContent = linking ? `Linking from "${linking}" — click a target node` : "";
+  renderInspector();
+}
+
+/** Redraw only the edge layer. Cheap enough to call on every drag frame. */
+function drawEdges() {
+  const svg = $("edges");
+  svg.innerHTML = "";
+
+  // Size the SVG to cover every node so nothing is clipped, however far a
+  // node has been dragged.
+  let maxX = 0, maxY = 0;
+  for (const s of wf.steps) {
+    const p = positions[s.id];
+    if (!p) continue;
+    maxX = Math.max(maxX, p.x + NODE_W);
+    maxY = Math.max(maxY, p.y + NODE_H);
+  }
+  svg.setAttribute("width", String(maxX + 40));
+  svg.setAttribute("height", String(maxY + 40));
 
   for (const s of wf.steps) {
     for (const dep of s.needs || []) {
@@ -74,12 +108,6 @@ function render() {
       svg.appendChild(edge);
     }
   }
-  const edgeCount = wf.steps.reduce((n, s) => n + (s.needs?.length || 0), 0);
-  $("canvasStats").textContent =
-    `${wf.steps.length} ${wf.steps.length === 1 ? "step" : "steps"} · ` +
-    `${edgeCount} ${edgeCount === 1 ? "edge" : "edges"}`;
-  $("linkHint").textContent = linking ? `Linking from "${linking}" — click a target node` : "";
-  renderInspector();
 }
 
 function escapeHtml(s) {
@@ -137,7 +165,7 @@ function startDrag(e, id, el) {
     if (Math.abs(ev.clientX - start.x) > 3 || Math.abs(ev.clientY - start.y) > 3) moved = true;
     positions[id] = { x: Math.max(0, start.ox + ev.clientX - start.x), y: Math.max(0, start.oy + ev.clientY - start.y) };
     el.style.left = positions[id].x + "px"; el.style.top = positions[id].y + "px";
-    redrawEdges();
+    drawEdges();
   };
   const up = () => {
     document.removeEventListener("mousemove", move);
@@ -151,8 +179,6 @@ function startDrag(e, id, el) {
   document.addEventListener("mousemove", move);
   document.addEventListener("mouseup", up);
 }
-
-function redrawEdges() { render(); }
 
 function renderInspector() {
   const s = wf.steps.find((x) => x.id === selected);
@@ -272,9 +298,16 @@ function bindToolbar() {
     render();
   });
   $("btnAdd").addEventListener("click", () => {
-    const id = `step${wf.steps.length + 1}`;
+    // Counting is not enough: after a delete or rename the next number can
+    // already be taken, and duplicate ids would produce a broken DAG.
+    const ids = new Set(wf.steps.map((s) => s.id));
+    let n = wf.steps.length + 1;
+    while (ids.has(`step${n}`)) n++;
+    const id = `step${n}`;
     wf.steps.push({ id, prompt: "" });
-    selected = id; render();
+    selected = id;
+    render();
+    $("fPrompt").focus();
   });
   $("btnClearLink").addEventListener("click", () => { linking = null; render(); });
   $("btnLoad").addEventListener("click", async () => {
@@ -303,7 +336,9 @@ function bindToolbar() {
       const r = await api("/api/validate", { method: "POST", body: JSON.stringify(canonical()) });
       show("output");
       $("output").innerHTML = `<span class="${r.ok ? "ok" : "bad"}">${r.ok ? "VALID — runnable" : "INVALID"}</span>\n` +
-        [...r.errors, ...r.warnings].map((i) => `${i.severity.toUpperCase()} ${i.path}: ${i.message}`).join("\n");
+        [...r.errors, ...r.warnings].map((i) =>
+          `${escapeHtml(String(i.severity).toUpperCase())} ${escapeHtml(i.path)}: ${escapeHtml(i.message)}`,
+        ).join("\n");
     } catch (e) {
       show("output");
       $("output").innerHTML = `<span class="bad">INVALID</span>\n${escapeHtml(e.message)}`;
@@ -314,29 +349,34 @@ function bindToolbar() {
     $("output").textContent = JSON.stringify(canonical(), null, 2);
   });
   $("btnRun").addEventListener("click", async () => {
-    const btn = $("btnRun");
-    if (btn.disabled) return;
-    btn.disabled = true;
-    btn.setAttribute("aria-busy", "true");
+    if ($("btnRun").disabled) return;
+    setRunning(true);
     show("output");
-    $("output").innerHTML = '<span class="spinner" aria-hidden="true"></span> <span class="muted">Running workflow…</span>';
+    $("output").innerHTML = '<span class="spinner" aria-hidden="true"></span> <span class="muted">Starting run…</span>';
     try {
-      const r = await api("/api/run", { method: "POST", body: JSON.stringify(canonical()) });
-      lastResult = r;
-      const p = r.provenance || {};
-      $("output").innerHTML =
-        `<span class="${statusClass(r.status)}">${r.status.toUpperCase()}</span>\n` +
-        `run id: ${p.runId || "-"}\n` +
-        `tokens: ${p.totals?.inputTokens || 0} in / ${p.totals?.outputTokens || 0} out\n` +
-        `cost: $${(p.totals?.costUsd || 0).toFixed(4)} ${p.totals?.costIsEstimate ? "(ESTIMATE - not billed)" : "(provider-reported)"}\n\n` +
-        (r.steps || []).map((s) => `${s.status === "success" ? "[ok]  " : "[fail]"} ${s.id} (${s.durationMs}ms)${s.error ? " — " + s.error : ""}`).join("\n") +
-        `\n\n--- trace ---\n${r.trace || ""}`;
+      const { runId } = await api("/api/run", { method: "POST", body: JSON.stringify(canonical()) });
+      activeRun = runId;
+      const final = await pollRun(runId);
+      if (final.error) {
+        $("output").innerHTML = `<span class="bad">FAILED</span>\n${escapeHtml(final.error)}`;
+      } else if (final.result) {
+        renderRunResult(final.result);
+      }
       loadHistory();
     } catch (e) {
       $("output").innerHTML = `<span class="bad">FAILED</span>\n${escapeHtml(e.message)}`;
     } finally {
-      btn.disabled = false;
-      btn.removeAttribute("aria-busy");
+      activeRun = null;
+      setRunning(false);
+    }
+  });
+  $("btnCancel").addEventListener("click", async () => {
+    if (!activeRun) return;
+    $("btnCancel").disabled = true;
+    try {
+      await api("/api/cancel", { method: "POST", body: JSON.stringify({ id: activeRun }) });
+    } catch {
+      /* the poll loop reports the final state */
     }
   });
   document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
@@ -348,7 +388,9 @@ function bindToolbar() {
       const { runs } = await api("/api/runs");
       const ra = runs.find((r) => String(r.id) === a), rb = runs.find((r) => String(r.id) === b);
       if (!ra || !rb) { $("compareOut").textContent = "Those runs are no longer available."; return; }
-      const fmt = (r) => `${r.status} · ${r.inputTokens + r.outputTokens} tokens · $${(r.costUsd || 0).toFixed(4)} · ${r.durationMs}ms`;
+      const fmt = (r) =>
+        `${r.status} · ${(Number(r.inputTokens) || 0) + (Number(r.outputTokens) || 0)} tokens · ` +
+        `$${(Number(r.costUsd) || 0).toFixed(4)} · ${Number(r.durationMs) || 0}ms`;
       $("compareOut").textContent = `A: ${fmt(ra)}\nB: ${fmt(rb)}`;
     } catch (e) {
       $("compareOut").innerHTML = `<span class="bad">Compare failed</span>\n${escapeHtml(e.message)}`;
@@ -363,6 +405,67 @@ function statusClass(status) {
   return status === "success" ? "ok" : status === "failed" ? "bad" : "warn";
 }
 
+/** Toggle the run/cancel controls while a run is in flight. */
+function setRunning(running) {
+  const run = $("btnRun"), cancel = $("btnCancel");
+  run.disabled = running;
+  if (running) run.setAttribute("aria-busy", "true");
+  else run.removeAttribute("aria-busy");
+  cancel.hidden = !running;
+  cancel.disabled = !running;
+}
+
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+/** One readable line per engine event; null for events not worth showing. */
+function progressLine(e) {
+  switch (e.type) {
+    case "run:start": return "run started";
+    case "step:start": return `  ▸ ${e.stepId}`;
+    case "step:retry": return `  ↻ ${e.stepId} retry ${e.attempt ?? ""}`.trimEnd();
+    case "step:end": return `  ${e.status === "success" ? "✔" : "✖"} ${e.stepId} ${e.status} (${e.ms ?? 0}ms)`;
+    case "step:skip": return `  ⊘ ${e.stepId} ${e.message ?? "skipped"}`;
+    case "run:end": return `run ${e.status ?? "finished"}`;
+    default: return null;
+  }
+}
+
+/** Poll a background run and repaint progress until it finishes. */
+async function pollRun(runId) {
+  const lines = [];
+  let seen = 0;
+  for (;;) {
+    const s = await api(`/api/run?id=${encodeURIComponent(runId)}&since=${seen}`);
+    for (const e of s.events) {
+      const line = progressLine(e);
+      if (line) lines.push(line);
+    }
+    seen += s.events.length;
+    if (s.status !== "running") return s;
+    // Progress text is untrusted: escape every line.
+    const tail = lines.slice(-100).map(escapeHtml).join("\n");
+    $("output").innerHTML =
+      `<span class="warn">RUNNING</span>\n` +
+      (tail || "waiting for events…") +
+      `\n\n<span class="muted">Cancel stops the run between steps.</span>`;
+    await sleep(400);
+  }
+}
+
+function renderRunResult(r) {
+  const p = r.provenance || {};
+  const mark = (s) => s === "success" ? "[ok]  " : s === "skipped" ? "[skip]" : "[fail]";
+  $("output").innerHTML =
+    `<span class="${statusClass(r.status)}">${escapeHtml(String(r.status).toUpperCase())}</span>\n` +
+    `run id: ${escapeHtml(p.runId || "-")}\n` +
+    `tokens: ${Number(p.totals?.inputTokens) || 0} in / ${Number(p.totals?.outputTokens) || 0} out\n` +
+    `cost: $${(Number(p.totals?.costUsd) || 0).toFixed(4)} ${p.totals?.costIsEstimate ? "(ESTIMATE - not billed)" : "(provider-reported)"}\n\n` +
+    (r.steps || []).map((s) =>
+      `${mark(s.status)} ${escapeHtml(s.id)} (${Number(s.durationMs) || 0}ms)${s.error ? " — " + escapeHtml(s.error) : ""}`,
+    ).join("\n") +
+    `\n\n--- trace ---\n${escapeHtml(r.trace || "")}`;
+}
+
 async function loadHistory() {
   try {
     const { runs } = await api("/api/runs");
@@ -372,7 +475,7 @@ async function loadHistory() {
         `<div class="run-row">` +
         `<span class="run-status ${statusClass(r.status)}">${escapeHtml(r.status)}</span>` +
         `<span class="run-name">${escapeHtml(r.workflow)}</span>` +
-        `<span class="run-meta">${r.durationMs}ms · $${(r.costUsd || 0).toFixed(4)}</span>` +
+        `<span class="run-meta">${Number(r.durationMs) || 0}ms · $${(Number(r.costUsd) || 0).toFixed(4)}</span>` +
         `</div>`).join("")
       : `<div class="empty-state"><p>No runs yet.</p><p class="empty-sub">Run a workflow to see results here.</p></div>`;
     const opts = recent.map((r) => `<option value="${escapeHtml(String(r.id))}">${escapeHtml(String(r.id))} — ${escapeHtml(r.workflow)}</option>`).join("")

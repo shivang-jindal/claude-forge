@@ -1,6 +1,6 @@
 # Release report
 
-**Prepared:** 2026-12-05 · **last re-verified:** 2026-12-09  
+**Prepared:** 2026-12-05 · **last re-verified:** 2026-12-15  
 **Project:** Anvil 0.3.0  
 **Package identity:** `@shivang-jindal/anvil`  
 **CLI:** `anvil`
@@ -13,7 +13,7 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for the component map and the boundarie
 
 ## Verification record
 
-On 2026-12-09, after the review fixes below, `node src/cli.ts ci` passed all 140 tests and all three offline eval gates. The evals used the mock provider. `node scripts/verify-package.mjs` passed 26/26 checks: source tests, `npm pack`, clean local consumer install, and all documented offline-safe CLI examples. The generated report is stored in ignored runtime state at `.anvil/package-verification.json`. Test temp files and npm cache were redirected to E: for these runs.
+On 2026-12-15, after the review fixes below, `node src/cli.ts ci` passed all 146 tests and all three offline eval gates. The evals used the mock provider. `node scripts/verify-package.mjs` passed 26/26 checks: source tests, `npm pack`, clean local consumer install, and all documented offline-safe CLI examples. The generated report is stored in ignored runtime state at `.anvil/package-verification.json`. Test temp files and npm cache were redirected to E: for these runs.
 
 The separate `BENCHMARKS.md` records an offline mock benchmark: 20/20 mock trials passed. That checks the deterministic harness path, not model quality. Its zero dollar cost is explicitly marked as an estimate. No paid-provider benchmark is recorded.
 
@@ -31,7 +31,14 @@ The working tree already contained a broad Anvil conversion with local changes w
 - Benchmark dataset hashes use SHA-256; dataset input now rejects non-array JSON.
 - Documentation: the new audit/benchmark/UI/permission commands are now in the README, and the published package includes the architecture, benchmark, migration and release docs.
 
-No commit or push was made as part of this review.
+### Review fixes on 2026-12-15
+
+- Visual builder: run progress and cancellation are now real. Runs start in the background, the editor polls progress events, and Cancel aborts the run cooperatively. The run status is reported honestly as `cancelled`.
+- Visual builder: edges now share the node coordinate space (they were offset by the canvas padding and clipped outside the viewport); adding a node after a delete can no longer create a duplicate id; untrusted run output is escaped before display; dragging no longer rebuilds the whole canvas on every frame; nodes are keyboard-operable.
+- Engine: a cancelled run was reported as `SUCCESS`. Run status is now `cancelled`, and the CLI exits non-zero for failed, partial or cancelled runs.
+- Engine: the scheduler now yields to the event loop periodically, so long runs cannot starve timers, sockets, the abort signal, or the UI's poll/cancel requests.
+- Web server: corrupt benchmark reports are skipped instead of failing the endpoint; background run records are bounded and pruned; the server is testable on an ephemeral port with an explicit project root.
+- New `tests/web.test.ts` (6 tests) covers the editor endpoints, background runs, cancellation, save/validate, traversal rejection and corrupt-report handling.
 
 ## Release gates still requiring account or environment access
 
@@ -45,7 +52,7 @@ No commit or push was made as part of this review.
 
 - There is no operating-system process sandbox for custom executors, hooks, or shell graders.
 - Checkpoint recovery is opt-in and does not provide exactly-once semantics for side effects.
-- The visual editor does not yet stream live progress or expose a cancellation endpoint; a run executes within the HTTP request.
+- The visual editor keeps in-flight run records in server memory: restarting the server forgets them (completed runs are still in `.anvil/state.json`). Cancellation is cooperative, so a step that is already executing finishes before the run stops.
 - Permission decisions are not a general OS-enforced capability boundary.
 
 These are listed so the release status does not describe planned or partial behavior as a completed guarantee.

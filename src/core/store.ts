@@ -14,7 +14,7 @@ export const STATE_DIR = ".anvil";
 export interface RunRecord {
   id: string;
   workflow: string;
-  status: "success" | "failed" | "partial";
+  status: "success" | "failed" | "partial" | "cancelled";
   startedAt: string;
   durationMs: number;
   inputTokens: number;

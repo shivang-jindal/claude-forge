@@ -132,8 +132,13 @@ export class Tracer {
     });
     hooks.on("run:end", "trace:finish", (e) => {
       if (!runSpan) return;
-      if (e.data?.status === "failed") this.fail(runSpan, "run failed");
-      else this.end(runSpan, "ok");
+      const status = e.data?.status;
+      // A cancelled or partially failed run must not show a green span.
+      if (status === "failed" || status === "cancelled" || status === "partial") {
+        this.fail(runSpan, `run ${status}`);
+      } else {
+        this.end(runSpan, "ok");
+      }
     });
   }
 

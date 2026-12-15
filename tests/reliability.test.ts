@@ -42,7 +42,8 @@ test("cancel: engine records cancelled steps as skipped, never silently dropped"
   assert.equal(res.steps[2].status, "skipped");
   assert.match(res.steps[1].error ?? "", /cancel/);
   assert.equal(res.steps[1].output, "");
-  assert.notEqual(res.status, "failed");
+  // A cancelled run must never be reported as a success.
+  assert.equal(res.status, "cancelled");
 });
 
 test("cancel: abort during retry backoff marks the step skipped", async () => {
@@ -60,6 +61,7 @@ test("cancel: abort during retry backoff marks the step skipped", async () => {
   });
   assert.equal(res.steps[0].status, "skipped");
   assert.match(res.steps[0].error ?? "", /cancel/);
+  assert.equal(res.status, "cancelled");
 });
 
 // ------------------------------------------------------------ checkpoints ----

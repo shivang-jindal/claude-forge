@@ -6,7 +6,7 @@
  * the UI is an editor, not a separate runtime.
  */
 
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join, resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,11 +33,17 @@ function json(res: ServerResponse, status: number, value: unknown): void {
 function readBody(req: IncomingMessage): Promise<unknown> {
   return new Promise((resolveBody, reject) => {
     let raw = "";
+    let failed = false;
     req.on("data", (chunk) => {
+      if (failed) return;
       raw += chunk;
-      if (raw.length > 2_000_000) reject(new Error("request too large"));
+      if (raw.length > 2_000_000) {
+        failed = true;
+        reject(new Error("request too large"));
+      }
     });
     req.on("end", () => {
+      if (failed) return;
       try {
         resolveBody(JSON.parse(raw || "{}"));
       } catch (err) {
@@ -49,14 +55,60 @@ function readBody(req: IncomingMessage): Promise<unknown> {
 }
 
 /** Reject traversal: only a bare filename inside the workflows directory. */
-function workflowPath(name: string): string | undefined {
+function workflowPath(root: string, name: string): string | undefined {
   if (!/^[A-Za-z0-9._-]+\.json$/.test(name)) return undefined;
-  return join(process.cwd(), "workflows", basename(name));
+  return join(root, "workflows", basename(name));
 }
 
-export function startUiServer(port = 7654, providerKind = "mock"): void {
-  const store = new Store(process.cwd());
-  const activeRuns = new Map<string, { status: string; events: string[]; result?: unknown }>();
+interface UiRunEvent {
+  at: number;
+  type: string;
+  stepId?: string;
+  attempt?: number;
+  status?: string;
+  message?: string;
+  ms?: number;
+}
+
+interface UiRun {
+  id: string;
+  startedAt: number;
+  finishedAt?: number;
+  events: UiRunEvent[];
+  controller: AbortController;
+  status: "running" | "done";
+  result?: unknown;
+  error?: string;
+}
+
+/** Keep finished runs for inspection, but bound memory. */
+const MAX_RETAINED_RUNS = 50;
+
+/**
+ * Start the builder. `port` 0 picks an ephemeral port (tests), `root` is the
+ * project directory whose `workflows/` and `.anvil/` are used.
+ */
+export function startUiServer(port = 7654, providerKind = "mock", root = process.cwd()): Server {
+  const store = new Store(root);
+  const uiRuns = new Map<string, UiRun>();
+  let runSeq = 0;
+
+  const pruneRuns = () => {
+    const finished = [...uiRuns.values()].filter((r) => r.status === "done");
+    if (finished.length <= MAX_RETAINED_RUNS) return;
+    finished.sort((a, b) => a.startedAt - b.startedAt);
+    for (const r of finished.slice(0, finished.length - MAX_RETAINED_RUNS)) uiRuns.delete(r.id);
+  };
+
+  const publicRun = (r: UiRun) => ({
+    id: r.id,
+    status: r.status,
+    startedAt: r.startedAt,
+    finishedAt: r.finishedAt,
+    events: r.events,
+    result: r.result,
+    error: r.error,
+  });
 
   const server = createServer(async (req, res) => {
     try {
@@ -78,13 +130,13 @@ export function startUiServer(port = 7654, providerKind = "mock"): void {
 
       // List / load workflows.
       if (path === "/api/workflows" && req.method === "GET") {
-        const dir = join(process.cwd(), "workflows");
+        const dir = join(root, "workflows");
         const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")) : [];
         json(res, 200, { files });
         return;
       }
       if (path === "/api/workflow" && req.method === "GET") {
-        const file = workflowPath(url.searchParams.get("name") ?? "");
+        const file = workflowPath(root, url.searchParams.get("name") ?? "");
         if (!file || !existsSync(file)) return json(res, 404, { error: "workflow not found" });
         json(res, 200, JSON.parse(readFileSync(file, "utf8")));
         return;
@@ -101,7 +153,7 @@ export function startUiServer(port = 7654, providerKind = "mock"): void {
       // Save as executable CLI JSON.
       if (path === "/api/save" && req.method === "POST") {
         const body = await readBody(req) as { name?: string; workflow?: WorkflowDef };
-        const file = workflowPath(body.name ?? "");
+        const file = workflowPath(root, body.name ?? "");
         if (!file || !body.workflow) return json(res, 400, { error: "invalid name or workflow" });
         const check = validateWorkflowDetailed(body.workflow);
         if (!check.ok) return json(res, 400, { error: "workflow has errors", report: check });
@@ -111,7 +163,8 @@ export function startUiServer(port = 7654, providerKind = "mock"): void {
         return;
       }
 
-      // Execute a workflow from the editor.
+      // Start a workflow run in the background so the UI can watch progress
+      // and cancel it. Returns immediately with the run id.
       if (path === "/api/run" && req.method === "POST") {
         const wf = await readBody(req) as WorkflowDef;
         const check = validateWorkflowDetailed(wf);
@@ -121,17 +174,69 @@ export function startUiServer(port = 7654, providerKind = "mock"): void {
         const tracer = new Tracer();
         const provenance = new ProvenanceCollector();
         tracer.attach(hooks);
-        const runId = `ui-${Date.now().toString(36)}`;
-        const state = { status: "running", events: [] as string[], result: {} as any };
-        activeRuns.set(runId, state);
-        hooks.on("step:end", "ui-progress", (e) => {
-          state.events.push(`${e.stepId}: ${e.data?.status ?? "done"}`);
+        runSeq += 1;
+        const run: UiRun = {
+          id: `ui-${Date.now().toString(36)}-${runSeq}`,
+          startedAt: Date.now(),
+          events: [],
+          controller: new AbortController(),
+          status: "running",
+        };
+        uiRuns.set(run.id, run);
+        const engine = new Engine({
+          provider,
+          hooks,
+          tracer,
+          provenance,
+          signal: run.controller.signal,
+          onEvent: (e) => {
+            if (run.events.length >= 2000) return; // bound one run's history
+            run.events.push({
+              at: Date.now(),
+              type: e.type,
+              stepId: e.stepId,
+              attempt: e.attempt,
+              status: e.status,
+              message: e.message,
+              ms: e.ms,
+            });
+          },
         });
-        const engine = new Engine({ provider, hooks, tracer, provenance });
-        const result = await engine.run(wf);
-        state.status = result.status;
-        state.result = { ...result, provenance: provenance.get(), trace: tracer.toText() };
-        json(res, 200, { runId, ...state.result });
+        // Not awaited: the run continues while the client polls.
+        void engine.run(wf)
+          .then((result) => {
+            run.result = { ...result, provenance: provenance.get(), trace: tracer.toText() };
+          })
+          .catch((err) => {
+            run.error = err instanceof Error ? err.message : String(err);
+          })
+          .finally(() => {
+            run.status = "done";
+            run.finishedAt = Date.now();
+            pruneRuns();
+          });
+        json(res, 202, { runId: run.id });
+        return;
+      }
+
+      // Poll a run's progress and result. `since=N` returns only events after
+      // the first N, so a long run is not re-sent on every poll.
+      if (path === "/api/run" && req.method === "GET") {
+        const run = uiRuns.get(url.searchParams.get("id") ?? "");
+        if (!run) return json(res, 404, { error: "run not found (the server may have restarted)" });
+        const since = Math.max(0, Number(url.searchParams.get("since")) || 0);
+        json(res, 200, { ...publicRun(run), events: run.events.slice(since), eventCount: run.events.length });
+        return;
+      }
+
+      // Cooperative cancel of a running workflow.
+      if (path === "/api/cancel" && req.method === "POST") {
+        const body = await readBody(req) as { id?: string };
+        const run = uiRuns.get(body.id ?? "");
+        if (!run) return json(res, 404, { error: "run not found" });
+        const wasRunning = run.status === "running";
+        if (wasRunning) run.controller.abort("cancelled from the visual builder");
+        json(res, 200, { id: run.id, cancelRequested: wasRunning });
         return;
       }
 
@@ -141,10 +246,19 @@ export function startUiServer(port = 7654, providerKind = "mock"): void {
         return;
       }
       if (path === "/api/benchmarks" && req.method === "GET") {
-        const dir = join(process.cwd(), ".anvil", "benchmarks");
+        const dir = join(root, ".anvil", "benchmarks");
         const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")) : [];
-        const reports = files.map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")));
-        json(res, 200, { reports });
+        const reports: unknown[] = [];
+        const skipped: string[] = [];
+        for (const f of files) {
+          // One corrupt or half-written report must not take down the list.
+          try {
+            reports.push(JSON.parse(readFileSync(join(dir, f), "utf8")));
+          } catch {
+            skipped.push(f);
+          }
+        }
+        json(res, 200, { reports, skipped });
         return;
       }
 
@@ -155,7 +269,11 @@ export function startUiServer(port = 7654, providerKind = "mock"): void {
   });
 
   server.listen(port, "127.0.0.1", () => {
+    // Port 0 means an ephemeral port (tests): the caller resolves the URL
+    // itself, so printing one here would be noise.
+    if (port === 0) return;
     process.stdout.write(`\nanvil visual builder → http://127.0.0.1:${port}\n`);
     process.stdout.write(`Saved workflows stay CLI-executable: anvil run workflows/<name>.json\n\n`);
   });
+  return server;
 }

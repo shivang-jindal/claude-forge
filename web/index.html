@@ -4,6 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="dark" />
+<meta name="description" content="anvil visual workflow builder: edit, validate and run DAG workflows that stay CLI-executable." />
 <title>anvil — visual workflow builder</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23121518'/%3E%3Ctext x='16' y='22' font-family='monospace' font-size='18' font-weight='700' fill='%23e2a55a' text-anchor='middle'%3Ea%3C/text%3E%3C/svg%3E" />
 <link rel="stylesheet" href="/style.css" />
@@ -35,6 +36,7 @@
       <button id="btnPreview" type="button" title="Preview workflow JSON">Preview JSON</button>
     </div>
     <button id="btnRun" class="primary" type="button" title="Run the workflow">Run</button>
+    <button id="btnCancel" class="danger" type="button" hidden title="Cancel the running workflow">Cancel</button>
   </div>
 </header>
 
@@ -45,9 +47,10 @@
       <span class="panel-hint">click a node, then another to add a dependency</span>
       <span id="linkHint" class="hint" role="status"></span>
     </div>
-    <div id="canvas" class="canvas">
-      <svg id="edges" aria-hidden="true"></svg>
-      <div id="nodes"></div>
+    <div id="canvas" class="canvas is-empty">
+      <div id="nodes">
+        <svg id="edges" aria-hidden="true"></svg>
+      </div>
     </div>
     <div class="canvas-tools">
       <div class="toolbar-group">

@@ -308,7 +308,7 @@ main {
   background-size: 18px 18px;
 }
 
-.canvas:has(#nodes:empty)::after {
+.canvas.is-empty::after {
   content: "No steps yet\A Add a node to start building.";
   white-space: pre;
   position: absolute;
@@ -322,11 +322,14 @@ main {
   pointer-events: none;
 }
 
+/* Lives inside #nodes so edge coordinates are exactly node coordinates.
+   Width/height are set from the node extents in app.js; overflow stays visible
+   so an edge is never clipped when a node is dragged outside the viewport. */
 #edges {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  left: 0;
+  top: 0;
+  overflow: visible;
   pointer-events: none;
 }
 
@@ -358,6 +361,11 @@ main {
 }
 
 .node:hover { background: var(--surface-hover); border-color: var(--line-hover); }
+
+.node:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 
 .node.selected {
   border-color: var(--accent);

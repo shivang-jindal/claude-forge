@@ -92,7 +92,8 @@ export interface StepResult {
 
 export interface RunResult {
   workflow: string;
-  status: "success" | "failed" | "partial";
+  /** `cancelled` means the run was aborted; it must never be reported as success. */
+  status: "success" | "failed" | "partial" | "cancelled";
   steps: StepResult[];
   durationMs: number;
   totalInputTokens: number;
@@ -303,6 +304,7 @@ export class Engine {
 
     // Scheduler loop.
     // eslint-disable-next-line no-constant-condition
+    let iterations = 0;
     while (true) {
       // Enqueue all ready steps up to the concurrency cap.
       for (const step of wf.steps) {
@@ -357,6 +359,13 @@ export class Engine {
       }
 
       await Promise.race(inflight.values());
+
+      // Steps that resolve without real I/O (mock provider, run() functions)
+      // chain microtasks, which would starve timers, sockets and the abort
+      // signal until the whole run finished. Yield a macrotask periodically so
+      // a CLI signal or a UI cancel/poll request is processed mid-run.
+      iterations += 1;
+      if (iterations % 50 === 0) await new Promise<void>((r) => setImmediate(r));
     }
 
     await Promise.allSettled(inflight.values());
@@ -364,11 +373,16 @@ export class Engine {
     const steps = wf.steps.map((s) => state.get(s.id)!);
     const anyFailed = steps.some((s) => s.status === "failed" || s.status === "timeout");
     const anySuccess = steps.some((s) => s.status === "success");
-    const status: RunResult["status"] = anyFailed
-      ? anySuccess
-        ? "partial"
-        : "failed"
-      : "success";
+    // A cancelled run is not a success, even when every step that had already
+    // finished succeeded: the workflow did not complete.
+    const anyCancelled = steps.some((s) => s.status === "skipped" && /cancel/i.test(s.error ?? ""));
+    const status: RunResult["status"] = anyCancelled
+      ? "cancelled"
+      : anyFailed
+        ? anySuccess
+          ? "partial"
+          : "failed"
+        : "success";
 
     const totals = steps.reduce(
       (acc, s) => ({

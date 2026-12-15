@@ -7,7 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **Visual builder progress and cancellation** (`src/web/server.ts`, `web/app.js`) - runs
+  start in the background, the editor polls progress events, and Cancel aborts the run
+  cooperatively. Unfinished steps are recorded as skipped with a reason, never lost.
+- **Keyboard access in the canvas** - nodes are focusable and can be selected or linked
+  with Enter/Space; Esc cancels a pending link.
+- **`tests/web.test.ts`** - six integration tests for the editor server: static assets,
+  traversal rejection, background runs with progress and provenance, cancellation of a
+  long run, validate/save round-trip, corrupt benchmark reports, and unknown run ids.
+
+### Fixed
+
+- A cancelled run was reported as `SUCCESS`. Run status is now `cancelled`, and
+  `anvil run` exits non-zero for failed, partial or cancelled runs.
+- DAG edges were offset by the canvas padding and clipped when a node was dragged past
+  the viewport; the edge layer now shares the node coordinate space and grows with them.
+- Adding a node after deleting one could create a duplicate step id.
+- Untrusted run output (step errors, trace text) was injected into the editor as raw HTML.
+- Dragging a node rebuilt the entire canvas on every mousemove; only the edges redraw now.
+- `--provider openai|ollama` silently ran the mock provider, and an unknown provider
+  fell back to mock instead of failing.
+- Cost computed from the local pricing table was labelled provider-reported.
+- The scheduler could starve the event loop on long runs, delaying cancel and poll
+  requests; it now yields periodically.
+- A corrupt benchmark report made the editor's benchmark endpoint fail; it is skipped.
+- Loading a workflow did not sync description/concurrency/budget into the editor form.
+- `scripts/verify-package.mjs` failed on a fresh clone because `.anvil/` did not exist.
+
+### Changed
+
+- The visual builder was redesigned as a dense developer-tool UI: consistent spacing and
+  type scale, one amber accent, semantic status colors, full hover/focus/disabled/empty/
+  loading/error states, a responsive layout, reduced-motion support, and ARIA state on
+  tabs and nodes.
 
 ## [0.3.0] - 2026-11-21
 

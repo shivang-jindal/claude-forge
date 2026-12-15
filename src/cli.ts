@@ -384,6 +384,10 @@ async function cmdRun(args: string[]): Promise<void> {
       process.stdout.write(`\n💾 checkpoint ${cp.id} (${Object.keys(cp.completed).length} steps saved)\n`);
     }
 
+    // A run that did not fully succeed must not look like a successful
+    // command to scripts or CI.
+    if (res.status !== "success") process.exitCode = 1;
+
     if (values.json) {
       process.stdout.write(JSON.stringify({ ...res, provenance: provenance.get() }, null, 2) + "\n");
       return;
