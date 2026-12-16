@@ -155,6 +155,27 @@ test("records a partial run when one branch fails and another succeeds", async (
   assert.equal(res.steps.find((s) => s.id === "bad")!.status, "failed");
 });
 
+test("run:end events carry the honest run status (success, cancelled)", async () => {
+  const seen: string[] = [];
+  const controller = new AbortController();
+  const engine = new Engine({
+    signal: controller.signal,
+    onEvent: (e) => {
+      if (e.type === "run:end") seen.push(String(e.status));
+    },
+  });
+  const ok = await engine.run({ name: "ok", steps: [{ id: "a", run: () => "done" }] });
+  assert.equal(ok.status, "success");
+
+  controller.abort("cancelled by test");
+  const stopped = await engine.run({ name: "stopped", steps: [{ id: "a", run: () => "never" }] });
+  assert.equal(stopped.status, "cancelled");
+
+  // `cancelled` is a run status, not a step status: the event must still
+  // report it instead of dropping or relabelling it.
+  assert.deepEqual(seen, ["success", "cancelled"]);
+});
+
 test("engine injects the named agent's system prompt into the provider call", async () => {
   const captured: Array<string | undefined> = [];
   const provider = {

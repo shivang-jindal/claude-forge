@@ -90,10 +90,13 @@ export interface StepResult {
   inputHash?: string;
 }
 
+/** Overall run outcome. `cancelled` must never be reported as success. */
+export type RunStatus = "success" | "failed" | "partial" | "cancelled";
+
 export interface RunResult {
   workflow: string;
   /** `cancelled` means the run was aborted; it must never be reported as success. */
-  status: "success" | "failed" | "partial" | "cancelled";
+  status: RunStatus;
   steps: StepResult[];
   durationMs: number;
   totalInputTokens: number;
@@ -143,7 +146,8 @@ export interface EngineEvent {
   type: EngineEventType;
   stepId?: string;
   attempt?: number;
-  status?: StepStatus;
+  /** Step status on step events; the overall run status on `run:end`. */
+  status?: StepStatus | RunStatus;
   message?: string;
   ms?: number;
 }

@@ -38,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ContextManager.maybeCompact()` returned a `Promise` cast to `CompactionReport | null`, so a
   caller reading `report.tokensSaved` off it got `undefined`. It is now honestly async and
   resolves to the real report (the README example awaits it).
+- `EngineEvent.status` was typed as `StepStatus`, but `run:end` carries the overall run status,
+  which can be `cancelled`. The new `RunStatus` type is shared by `RunResult` and the event, so
+  `tsc --noEmit` is clean.
 
 ### Changed
 
