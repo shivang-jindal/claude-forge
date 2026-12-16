@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { EventEmitter } from "node:events";
 
 import { Engine } from "../src/core/engine.ts";
 import { CheckpointStore, validateCheckpoint, hashWorkflow } from "../src/core/checkpoint.ts";
@@ -10,6 +11,7 @@ import {
   ProvenanceCollector, sha256, hashStepConfig, classifyFailure, PROVENANCE_VERSION,
 } from "../src/core/provenance.ts";
 import { abortableSleep, assertNotAborted, CancelledError } from "../src/core/cancel.ts";
+import { installSigintCancel } from "../src/core/signals.ts";
 import { runBenchmark, compareBenchmarks, formatBenchmark } from "../src/eval/benchmark.ts";
 import { Permissions } from "../src/core/permissions.ts";
 import { redactSecrets, redactObject, hasSecrets } from "../src/core/redact.ts";
@@ -25,6 +27,35 @@ test("cancel: abortableSleep resolves early and assertNotAborted throws", async 
   await p;
   assert.equal(settled, true);
   assert.throws(() => assertNotAborted(c.signal), /cancelled/);
+});
+
+test("signals: first SIGINT cancels cooperatively, second forces exit, dispose unregisters", () => {
+  const target = new EventEmitter();
+  const controller = new AbortController();
+  const notices: string[] = [];
+  let forced = 0;
+  const handle = installSigintCancel(controller, {
+    target,
+    write: (t) => notices.push(t),
+    onForce: () => {
+      forced += 1;
+    },
+  });
+
+  target.emit("SIGINT");
+  assert.equal(controller.signal.aborted, true);
+  assert.equal(controller.signal.reason, "SIGINT");
+  assert.equal(handle.count, 1);
+  assert.match(notices.join(""), /cancel requested/);
+  assert.equal(forced, 0, "one SIGINT must not kill a run that can still finish");
+
+  target.emit("SIGINT");
+  assert.equal(forced, 1);
+
+  handle.dispose();
+  target.emit("SIGINT");
+  assert.equal(forced, 1);
+  assert.equal(handle.count, 2);
 });
 
 test("cancel: engine records cancelled steps as skipped, never silently dropped", async () => {

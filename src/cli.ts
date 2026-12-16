@@ -40,6 +40,7 @@ import { runBenchmark, compareBenchmarks, formatBenchmark, type BenchmarkReport,
 import { startUiServer } from "./web/server.ts";
 import { Permissions } from "./core/permissions.ts";
 import { redactSecrets } from "./core/redact.ts";
+import { installSigintCancel } from "./core/signals.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
@@ -368,6 +369,9 @@ async function cmdRun(args: string[]): Promise<void> {
   // written into checkpoints (a resumed run re-assembles it fresh).
   const engineInputs = memoryContext.text ? { ...inputs, memory: memoryContext.text } : inputs;
 
+  const controller = new AbortController();
+  const stopSigint = installSigintCancel(controller);
+
   const engine = new Engine({
     provider,
     inputs: engineInputs,
@@ -376,6 +380,7 @@ async function cmdRun(args: string[]): Promise<void> {
     resumeFrom,
     budgetGuard,
     provenance,
+    signal: controller.signal,
     onEvent: (e) => {
       if (values.json) return;
       if (e.type === "step:start") process.stdout.write(`  ▸ ${e.stepId}\n`);
@@ -403,15 +408,19 @@ async function cmdRun(args: string[]): Promise<void> {
     };
     store.addRun(rec);
 
-    // Optional checkpoint so an interrupted run can be resumed later.
-    if (values.checkpoint) {
+    // Optional checkpoint so an interrupted run can be resumed later. A
+    // cancelled run always saves one: cooperative cancel is worthless if
+    // the finished work is thrown away.
+    if (values.checkpoint || res.status === "cancelled") {
       const cp = cpStore.save(wf, inputs, res.steps);
       process.stdout.write(`\n💾 checkpoint ${cp.id} (${Object.keys(cp.completed).length} steps saved)\n`);
+      if (res.status === "cancelled") process.stdout.write(`↻ resume with: anvil run ${file} --resume\n`);
     }
 
     // A run that did not fully succeed must not look like a successful
-    // command to scripts or CI.
-    if (res.status !== "success") process.exitCode = 1;
+    // command to scripts or CI. A cancelled run uses the conventional
+    // SIGINT exit code.
+    if (res.status !== "success") process.exitCode = res.status === "cancelled" ? 130 : 1;
 
     if (values.json) {
       process.stdout.write(JSON.stringify({ ...res, provenance: provenance.get() }, null, 2) + "\n");
@@ -450,7 +459,7 @@ async function cmdRun(args: string[]): Promise<void> {
       const s = provider.cacheStats;
       process.stdout.write(`cache: ${s.hits} hit(s) / ${s.misses} miss(es) · hit rate ${(s.hitRate * 100).toFixed(0)}%\n`);
     }
-  });
+  }).finally(() => stopSigint.dispose());
 }
 
 async function cmdEval(args: string[]): Promise<void> {
