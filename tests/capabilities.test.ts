@@ -645,3 +645,33 @@ test("cli run: {{memory}} is filled from .anvil/memory.json and recall bumps usa
   assert.ok(saved.entries[0].lastUsedAt);
 });
 
+test("cli run: --resume restores the checkpoint's inputs (explicit flags still win)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "anvil-cli-resume-"));
+  const wf = join(dir, "wf.json");
+  writeFileSync(
+    wf,
+    JSON.stringify({
+      name: "resume-inputs",
+      steps: [
+        { id: "plan", prompt: "plan the work" },
+        { id: "calc", needs: ["plan"], prompt: "add {{n}} and 3" },
+      ],
+    }),
+  );
+
+  // First run: the token cap stops `calc`, but `plan` completes and is saved.
+  const first = runCli(dir, ["run", wf, "--checkpoint", "--input", "n=2", "--max-tokens", "1", "--json"]);
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /checkpoint/);
+
+  // Second run: no --input; the saved inputs are restored for `calc`.
+  const second = runCli(dir, ["run", wf, "--resume", "--json"]);
+  assert.equal(second.status, 0, second.stderr);
+  assert.match(second.stdout, /resuming 'resume-inputs'.*1 input\(s\) restored/);
+  assert.equal(jsonPayload(second.stdout).outputs.calc, "Result: 5");
+
+  // Third run: an explicit --input overrides the restored value.
+  const third = runCli(dir, ["run", wf, "--resume", "--input", "n=4", "--json"]);
+  assert.equal(third.status, 0, third.stderr);
+  assert.equal(jsonPayload(third.stdout).outputs.calc, "Result: 7");
+});

@@ -330,14 +330,26 @@ async function cmdRun(args: string[]): Promise<void> {
   registerHookConfigs(hooks, loadHookConfigs(join(cfgDir, "hooks")));
   if (values.trace) tracer.attach(hooks);
 
-  // Resume support: seed already-completed steps from the latest checkpoint.
+  // Resume support: seed already-completed steps from the latest checkpoint,
+  // and restore the inputs the checkpoint was created with. Explicit --input
+  // flags win over saved values.
   const cpStore = new CheckpointStore(join(process.cwd(), STATE_DIR, "checkpoints"));
   let resumeFrom: Record<string, StepResult> | undefined;
   if (values.resume) {
     const cp = cpStore.latestFor(wf.name, hashWorkflow(wf));
     if (cp) {
       resumeFrom = cp.completed;
-      process.stdout.write(`↻ resuming '${wf.name}' from checkpoint ${cp.id} (${Object.keys(cp.completed).length} steps already done)\n`);
+      let restored = 0;
+      for (const [k, v] of Object.entries(cp.inputs)) {
+        if (!(k in inputs)) {
+          inputs[k] = v;
+          restored += 1;
+        }
+      }
+      process.stdout.write(
+        `↻ resuming '${wf.name}' from checkpoint ${cp.id} (${Object.keys(cp.completed).length} steps already done` +
+          `${restored ? `, ${restored} input(s) restored` : ""})\n`,
+      );
     } else {
       process.stdout.write(`↻ no checkpoint found for '${wf.name}' — starting fresh\n`);
     }
