@@ -90,6 +90,7 @@ export function hashStepConfig(step: StepDef): string {
     timeoutMs: step.timeoutMs ?? null,
     maxInputTokens: step.maxInputTokens ?? null,
     prompt: typeof step.prompt === "string" ? step.prompt : "[function]",
+    action: step.action ?? null,
   });
 }
 

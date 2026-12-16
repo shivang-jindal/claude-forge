@@ -41,6 +41,23 @@ export interface StepContext {
   attempt: number;
 }
 
+/**
+ * A policy-checkable action a step performs. The engine emits it on the
+ * `tool:pre` hook event before any work runs, so a policy guard (or any hook)
+ * can veto the step. Tools that shell out or touch the filesystem should
+ * declare `command` / `path` / `content` here.
+ */
+export interface StepAction {
+  /** Tool / operation name (e.g. "bash", "write", "edit"). */
+  tool?: string;
+  /** Shell command about to run. */
+  command?: string;
+  /** File path about to be written or read. */
+  path?: string;
+  /** Content about to be written. */
+  content?: string;
+}
+
 export interface StepDef {
   id: string;
   /** Optional agent name (informational / for config lookup). */
@@ -49,6 +66,12 @@ export interface StepDef {
   prompt?: string | ((ctx: StepContext) => string);
   /** Custom executor. If present, it wins over prompt/provider. */
   run?: (ctx: StepContext) => string | Promise<string>;
+  /**
+   * What this step does, for policy checks. Emitted on `tool:pre` before the
+   * step runs; a blocked action fails the step (no retry). Defaults to
+   * `{ tool: "exec" }` for `run()` steps and `{ tool: "llm" }` otherwise.
+   */
+  action?: StepAction;
   /** Static dependencies (step ids). */
   needs?: string[];
   /** Additional attempts after the first. Default 0. */
@@ -487,8 +510,7 @@ export class Engine {
         }
       }
       try {
-        assertNotAborted(this.opts.signal);
-        const output = await this.runOnce(step, ctxForAttempt(attempt), wf, emit);
+        const output = await this.invokeTool(step, ctxForAttempt(attempt), wf, emit, runId);
         st.output = output.text;
         st.status = "success";
         st.inputTokens = output.inputTokens;
@@ -507,6 +529,20 @@ export class Engine {
         return st;
       } catch (err) {
         lastError = err instanceof Error ? err.message : String(err);
+        if (err instanceof ToolBlockedError) {
+          // A vetoed action is a hard stop: retrying would just be denied again.
+          st.status = "failed";
+          st.error = lastError;
+          st.durationMs = Date.now() - t0;
+          emit({ type: "step:end", stepId: step.id, status: "failed", ms: st.durationMs });
+          await this.opts.hooks?.trigger({
+            phase: "step:end",
+            runId,
+            stepId: step.id,
+            data: { status: "failed", error: lastError },
+          });
+          return st;
+        }
         if (err instanceof CancelledError) {
           st.status = "skipped";
           st.error = lastError;
@@ -545,6 +581,67 @@ export class Engine {
       data: { status: "failed", error: lastError },
     });
     return st;
+  }
+
+  /**
+   * Run one attempt of a step as a tool invocation: `tool:pre` gates it (the
+   * policy guard, or any hook, can veto) and `tool:post` observes the outcome.
+   * A veto fails the step immediately - a denied action is never retried.
+   */
+  private async invokeTool(
+    step: StepDef,
+    ctx: StepContext,
+    wf: WorkflowDef,
+    emit: (e: EngineEvent) => void,
+    runId: string,
+  ): Promise<{ text: string; inputTokens: number; outputTokens: number; costUsd: number; promptHash: string; inputHash: string }> {
+    const action = stepAction(step);
+    const pre = await this.opts.hooks?.trigger({
+      phase: "tool:pre",
+      runId,
+      stepId: step.id,
+      tool: action.tool,
+      data: { action },
+    });
+    if (pre?.blocked) {
+      const reason = pre.reason ?? `tool '${action.tool ?? "unknown"}' blocked by hook`;
+      this.recordToolCall(step, action, false, reason);
+      throw new ToolBlockedError(reason);
+    }
+    try {
+      assertNotAborted(this.opts.signal);
+      const out = await this.runOnce(step, ctx, wf, emit);
+      this.recordToolCall(step, action, true);
+      await this.opts.hooks?.trigger({
+        phase: "tool:post",
+        runId,
+        stepId: step.id,
+        tool: action.tool,
+        data: { action, ok: true, output: out.text },
+      });
+      return out;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.recordToolCall(step, action, false, message);
+      await this.opts.hooks?.trigger({
+        phase: "tool:post",
+        runId,
+        stepId: step.id,
+        tool: action.tool,
+        data: { action, ok: false, error: message },
+      });
+      throw err;
+    }
+  }
+
+  /** Feed the provenance record's tool-call history (attached per step). */
+  private recordToolCall(step: StepDef, action: StepAction, ok: boolean, detail?: string): void {
+    this.opts.provenance?.addToolCall({
+      tool: action.tool ?? "unknown",
+      at: new Date().toISOString(),
+      ok,
+      detail: detail ? `${step.id}: ${detail}` : step.id,
+    });
   }
 
   private async runOnce(
@@ -595,6 +692,20 @@ export class Engine {
 
     if (!step.timeoutMs) return exec();
     return withTimeout(exec(), step.timeoutMs, `Step '${step.id}' timed out after ${step.timeoutMs}ms`);
+  }
+}
+
+/** What a step does, for the `tool:pre` gate. */
+function stepAction(step: StepDef): StepAction {
+  if (step.action) return step.action;
+  return step.run ? { tool: "exec" } : { tool: "llm" };
+}
+
+/** A `tool:pre` hook vetoed the step's action. Never retried. */
+export class ToolBlockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ToolBlockedError";
   }
 }
 

@@ -17,6 +17,7 @@ import { clusterBySimilarity, redundantCount } from "../src/learning/cluster.ts"
 import { resolveGrader, graders } from "../src/eval/graders.ts";
 import { loadHookConfigs, registerHookConfigs } from "../src/core/hookconfig.ts";
 import { loadConfig } from "../src/config/loader.ts";
+import { MockProvider } from "../src/core/llm.ts";
 
 // ---------------------------------------------------------------- hooks ----
 
@@ -434,6 +435,61 @@ test("engine: resumeFrom skips already-completed steps and reuses their output",
   });
   assert.equal(res.steps.find((s) => s.id === "a")!.output, "cached");
   assert.equal(res.steps.find((s) => s.id === "b")!.output, "saw:cached");
+});
+
+test("engine: a policy-denied tool action is blocked before it runs and is not retried", async () => {
+  const hooks = new Hooks();
+  guardWithPolicy(hooks, new PolicyEngine());
+  let ran = 0;
+  const res = await new Engine({ hooks }).run({
+    name: "policy-block",
+    steps: [
+      {
+        id: "danger",
+        action: { tool: "bash", command: "rm -rf /" },
+        retries: 3,
+        run: () => {
+          ran += 1;
+          return "ran";
+        },
+      },
+      { id: "safe", action: { tool: "bash", command: "ls -la" }, run: () => "ok" },
+    ],
+  });
+  assert.equal(ran, 0, "the denied action must never execute");
+  const danger = res.steps.find((s) => s.id === "danger")!;
+  assert.equal(danger.status, "failed");
+  assert.match(danger.error ?? "", /denied by policy/);
+  assert.equal(danger.attempts, 1, "a denial must not be retried");
+  assert.equal(res.steps.find((s) => s.id === "safe")!.status, "success");
+  assert.equal(res.status, "partial");
+});
+
+test("engine: tool:pre/tool:post bracket each attempt with the step's action", async () => {
+  const hooks = new Hooks();
+  const seen: string[] = [];
+  hooks.on("tool:pre", "spy-pre", (e) => {
+    const action = (e.data?.action ?? {}) as { command?: string };
+    seen.push(`pre:${e.stepId}:${e.tool}:${action.command ?? "-"}`);
+  });
+  hooks.on("tool:post", "spy-post", (e) => {
+    seen.push(`post:${e.stepId}:${String(e.data?.ok)}`);
+  });
+  const res = await new Engine({ hooks, provider: new MockProvider() }).run({
+    name: "tool-events",
+    concurrency: 1,
+    steps: [
+      { id: "exec", action: { tool: "bash", command: "echo hi" }, run: () => "done" },
+      { id: "prompt", prompt: "hello" },
+    ],
+  });
+  assert.equal(res.status, "success");
+  assert.deepEqual(seen, [
+    "pre:exec:bash:echo hi",
+    "post:exec:true",
+    "pre:prompt:llm:-",
+    "post:prompt:true",
+  ]);
 });
 
 test("graders: the built-in registry exposes every documented grader", () => {

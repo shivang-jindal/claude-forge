@@ -28,8 +28,9 @@ const KNOWN_WORKFLOW_KEYS = new Set([
 ]);
 const KNOWN_STEP_KEYS = new Set([
   "id", "agent", "prompt", "run", "needs", "retries", "timeoutMs",
-  "maxInputTokens", "when", "route", "retryPolicy",
+  "maxInputTokens", "when", "route", "retryPolicy", "action",
 ]);
+const KNOWN_ACTION_KEYS = new Set(["tool", "command", "path", "content"]);
 
 export function validateWorkflowDetailed(wf: WorkflowDef): ValidationReport {
   const errors: ValidationIssue[] = [];
@@ -97,6 +98,17 @@ export function validateWorkflowDetailed(wf: WorkflowDef): ValidationReport {
     }
     if (step.when !== undefined && typeof step.when !== "function") err(`${path}.when`, "when must be a function");
     if (step.route !== undefined && typeof step.route !== "function") err(`${path}.route`, "route must be a function");
+    if (step.action !== undefined) {
+      const a = step.action as unknown as Record<string, unknown>;
+      if (!a || typeof a !== "object" || Array.isArray(a)) {
+        err(`${path}.action`, "action must be an object");
+      } else {
+        for (const [key, value] of Object.entries(a)) {
+          if (!KNOWN_ACTION_KEYS.has(key)) warn(`${path}.action.${key}`, `unknown action field "${key}" (ignored)`);
+          else if (typeof value !== "string") err(`${path}.action.${key}`, "must be a string");
+        }
+      }
+    }
   });
 
   // Dependency checks.

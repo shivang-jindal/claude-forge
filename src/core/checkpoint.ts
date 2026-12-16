@@ -40,6 +40,8 @@ export function hashWorkflow(wf: WorkflowDef): string {
       retries: s.retries ?? 0,
       timeoutMs: s.timeoutMs ?? null,
       prompt: typeof s.prompt === "string" ? s.prompt : "[function]",
+      // Only when set, so hashes of existing checkpoints stay stable.
+      ...(s.action ? { action: s.action } : {}),
     })),
   });
   return createHash("sha256").update(canonical).digest("hex");

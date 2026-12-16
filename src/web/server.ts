@@ -14,6 +14,7 @@ import { Engine, type WorkflowDef } from "../core/engine.ts";
 import { validateWorkflowDetailed } from "../config/validate.ts";
 import { MockProvider, makeProvider } from "../core/llm.ts";
 import { Hooks } from "../core/hooks.ts";
+import { PolicyEngine, guardWithPolicy } from "../core/policy.ts";
 import { Tracer } from "../core/trace.ts";
 import { ProvenanceCollector } from "../core/provenance.ts";
 import { Store, type RunRecord } from "../core/store.ts";
@@ -171,6 +172,9 @@ export function startUiServer(port = 7654, providerKind = "mock", root = process
         if (!check.ok) return json(res, 400, { error: "workflow has errors", report: check });
         const provider = providerKind === "mock" ? new MockProvider() : makeProvider(providerKind);
         const hooks = new Hooks();
+        // Same guardrail as the CLI: a step's declared action is policy-checked
+        // before it runs.
+        guardWithPolicy(hooks, new PolicyEngine());
         const tracer = new Tracer();
         const provenance = new ProvenanceCollector();
         tracer.attach(hooks);
