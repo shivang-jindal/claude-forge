@@ -22,7 +22,7 @@ loop that learns from its own mistakes, and a token/cost meter that never lets y
 | Hooks | Static `hooks.json` samples | **Executable hook runtime** — observe *or veto* any lifecycle event |
 | Guardrails | A `security` rule (prose) | **Enforceable policy engine** — deny / require-approval, wired to hooks |
 | Rollback | Not present | **Saga compensation** — undo completed work in reverse on failure |
-| Interruption | `/checkpoint` command (manual) | **Checkpoint / resume** — the engine skips already-finished steps |
+| Interruption | `/checkpoint` command (manual) | **Checkpoint / resume** — skips finished steps, restores inputs; Ctrl+C cancels cooperatively |
 | Memory | `memory-persistence` hook (markdown) | **Typed memory store** with keyword retrieval + usage recency |
 | Reliability | Not present | **Token-bucket rate limiting** + **circuit breaker** (with half-open probing) |
 | Self-improvement | `continuous-learning` skill (manual) | **Automatic** extraction → clustering → versioned skill proposals with an approval gate |
@@ -229,8 +229,20 @@ anvil policy check --command "npm test"          # ALLOWED
 Seven built-in rules (recursive root deletes, `curl | sh`, credential paths,
 secrets in content, force-push, prod mutations, lockfile deletion). Add your
 own with `{ id, description, effect: "deny" | "require-approval", match }`.
-The policy engine is wired into the hook runtime as a `tool:pre` guard, so
-denials apply automatically during a run.
+
+The policy engine is wired into the hook runtime as a `tool:pre` guard, and the
+engine emits that event before every step attempt. A step that declares an
+`action` (`{ tool, command, path, content }`) is checked before anything runs:
+
+```json
+{ "id": "cleanup", "action": { "tool": "bash", "command": "rm -rf /" }, "prompt": "clean up" }
+```
+
+A denied action fails the step without retrying it, and the rest of the DAG
+resolves around it. Steps without an `action` are checked as `{ tool: "exec" }`
+(custom `run()`) or `{ tool: "llm" }` (provider call), so tool-name rules and
+config-driven `tool:pre` hooks still see every attempt. `tool:post` fires with
+the outcome, and the provenance record keeps the tool-call history.
 
 ### 💾 Checkpoint & resume — don't restart a long run
 
@@ -241,7 +253,14 @@ node src/cli.ts checkpoint list
 ```
 
 The engine pre-seeds completed steps from the checkpoint, so resumed steps
-keep their **previous output** and downstream steps see it.
+keep their **previous output** and downstream steps see it. The inputs saved
+with the checkpoint are restored too (explicit `--input` flags still win), so
+`--resume` reproduces the original run context.
+
+Ctrl+C cancels cooperatively: the first SIGINT lets in-flight steps finish,
+skips the rest as cancelled, and saves a checkpoint; a second SIGINT exits
+immediately. A cancelled run is reported as `cancelled` (never success) and
+exits with code 130.
 
 ### ↩️ Saga — roll back on failure
 
@@ -283,6 +302,11 @@ anvil memory rm mem-xxxx
 Typed entries (`fact` / `preference` / `instruction` / `pattern`), keyword +
 tag retrieval, usage-recency scoring, and durable storage in
 `.anvil/memory.json`.
+
+`anvil run` assembles the memories relevant to the workflow (name, description
+and inputs) into the run context as `{{memory}}`, and `anvil agent` prepends
+them to the agent's system prompt. Every entry that is recalled gets its usage
+recency bumped, so memories that keep proving useful rank higher next time.
 
 ### 🧪 A/B testing with real statistics
 
@@ -551,6 +575,7 @@ src/
     cache.ts      Content-addressed provider cache (SHA-256, TTL, LRU) + wrapper.
     trace.ts      Zero-dependency OpenTelemetry-style spans via the hook runtime.
     retry.ts      Jittered backoff with a cap and a shouldRetry error filter.
+    signals.ts    Cooperative Ctrl+C cancel for CLI runs (first aborts, second exits).
   config/
     frontmatter.ts  Minimal YAML-frontmatter parser for the markdown config library.
     loader.ts       Loads configs/agents|skills|commands|rules into typed plugins.
@@ -708,9 +733,12 @@ No smoke and mirrors. Here's exactly what's real and what's a demonstration:
   published RPM/TPM limits.
 - **Sagas only compensate what you give them.** A step with no `compensate()` is not undone.
   External side effects (a sent email, a charged card) need a real compensation function.
-- **Checkpoint/resume restores step *outputs*, not external state.** If a step changed
-  something outside the workflow (a deployed service, a file another system reads), resuming
-  will not undo that.
+- **Checkpoint/resume restores step *outputs* and run *inputs*, not external state.** If a
+  step changed something outside the workflow (a deployed service, a file another system
+  reads), resuming will not undo that.
+- **Cancellation is cooperative.** Ctrl+C stops the run between steps; a step already in
+  flight (a provider call, a long `run()`) finishes before the run ends. Press Ctrl+C twice
+  to exit immediately.
 - **The budget guard counts what the provider reported.** It cannot know about spend
   incurred outside a step (a background job, another process, a streaming call that was
   abandoned). It is a ceiling on *tracked* usage, not a billing lock.

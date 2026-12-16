@@ -17,8 +17,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`tests/web.test.ts`** - six integration tests for the editor server: static assets,
   traversal rejection, background runs with progress and provenance, cancellation of a
   long run, validate/save round-trip, corrupt benchmark reports, and unknown run ids.
+- **`tool:pre` / `tool:post` in the engine** (`src/core/engine.ts`, `src/core/policy.ts`) -
+  steps can declare a policy-checkable `action` (`{ tool, command, path, content }`); the
+  engine emits `tool:pre` before every attempt and `tool:post` with the outcome. A policy
+  denial now actually blocks the step during a run (and is never retried). The visual
+  builder registers the same guard, and provenance records the tool-call history.
+- **Memory context assembly** (`MemoryStore.contextFor`) - `anvil run` exposes relevant
+  memories to prompt templates as `{{memory}}` and `anvil agent` prepends them to the
+  system prompt; every recalled entry bumps its usage recency.
+- **Cooperative SIGINT cancellation for `anvil run`** (`src/core/signals.ts`) - the first
+  Ctrl+C lets in-flight steps finish, skips the rest as cancelled and saves a checkpoint;
+  a second Ctrl+C exits immediately. Cancelled runs exit with code 130.
 
 ### Fixed
+
+- `--resume` now restores the inputs saved with the checkpoint (explicit `--input` flags
+  still win) instead of only the completed step outputs.
+- Memory search's usage-recency boost could turn a previously-used entry into a match for
+  an unrelated query; recency now only ranks entries with real keyword/tag overlap.
 
 - A cancelled run was reported as `SUCCESS`. Run status is now `cancelled`, and
   `anvil run` exits non-zero for failed, partial or cancelled runs.
