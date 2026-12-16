@@ -168,7 +168,7 @@ A live budgeter tracks tokens **and dollars per step**, and **auto-compacts** ol
 
 ```ts
 ctx.addMessage("user", hugeDoc);
-ctx.maybeCompact();          // over threshold → compacts older turns, keeps the recent ones
+await ctx.maybeCompact();    // over threshold → compacts older turns, keeps the recent ones
 ctx.usage().costUsd;         // USD attributed so far (estimate from token usage for API providers, 0 for mock/local)
 ctx.tokenCount();            // resident-context token count
 ```

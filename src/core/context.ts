@@ -92,12 +92,15 @@ export class ContextManager {
     return `${formatTokens(u.inputTokens + u.outputTokens)} tokens · $${u.costUsd.toFixed(4)} · ${u.compactions} compactions`;
   }
 
-  /** Compact if over the threshold. Returns a report, or null if nothing to do. */
-  maybeCompact(strategy: CompactionStrategy = "summarize"): CompactionReport | null {
+  /**
+   * Compact if over the threshold. Returns a report, or null if nothing to do.
+   *
+   * Always async: the `summarize` strategy calls the provider, so a caller
+   * that treated the result as a plain report would read fields off a Promise.
+   */
+  async maybeCompact(strategy: CompactionStrategy = "summarize"): Promise<CompactionReport | null> {
     if (!this.needsCompaction()) return null;
-    // Below threshold: return null immediately (synchronous).
-    // Above threshold: delegate to async compact().
-    return this.compact(strategy) as unknown as CompactionReport | null;
+    return this.compact(strategy);
   }
 
   /**

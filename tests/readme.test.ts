@@ -58,11 +58,11 @@ test("README: fanOut example maps files through a worker", async () => {
   assert.equal(results[0]?.ok, true);
 });
 
-test("README: ContextManager example uses the real API", () => {
+test("README: ContextManager example uses the real API", async () => {
   const provider = new MockProvider();
   const ctx = new ContextManager({ maxTokens: 200_000, provider });
   ctx.addMessage("user", "x".repeat(1000));
-  ctx.maybeCompact();
+  await ctx.maybeCompact();
   // README claims: ctx.usage().costUsd and ctx.tokenCount()
   assert.equal(typeof ctx.usage().costUsd, "number");
   assert.equal(typeof ctx.tokenCount(), "number");

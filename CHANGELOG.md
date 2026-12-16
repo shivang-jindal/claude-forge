@@ -35,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A corrupt benchmark report made the editor's benchmark endpoint fail; it is skipped.
 - Loading a workflow did not sync description/concurrency/budget into the editor form.
 - `scripts/verify-package.mjs` failed on a fresh clone because `.anvil/` did not exist.
+- `ContextManager.maybeCompact()` returned a `Promise` cast to `CompactionReport | null`, so a
+  caller reading `report.tokensSaved` off it got `undefined`. It is now honestly async and
+  resolves to the real report (the README example awaits it).
 
 ### Changed
 

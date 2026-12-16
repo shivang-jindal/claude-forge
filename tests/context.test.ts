@@ -27,11 +27,11 @@ test("ContextManager tracks usage and reports spend", async () => {
   assert.ok(cm.spendLine().includes("tokens"));
 });
 
-test("does not compact below the threshold", () => {
+test("does not compact below the threshold", async () => {
   const cm = new ContextManager({ maxTokens: 1000, compactionThreshold: 0.9 });
   cm.addMessage("user", "short message");
   assert.equal(cm.needsCompaction(), false);
-  assert.equal(cm.maybeCompact("drop"), null);
+  assert.equal(await cm.maybeCompact("drop"), null);
 });
 
 test("maybeCompact triggers over the threshold and drop reduces tokens", async () => {
@@ -39,9 +39,11 @@ test("maybeCompact triggers over the threshold and drop reduces tokens", async (
   for (let i = 0; i < 10; i++) cm.addMessage("user", `padding message number ${i} `.repeat(20));
   assert.equal(cm.needsCompaction(), true);
   const before = cm.tokenCount();
-  const report = await cm.compact("drop");
+  // maybeCompact must resolve to a real report, not a Promise wearing one's type.
+  const report = await cm.maybeCompact("drop");
   assert.ok(report);
-  assert.ok(report!.tokensSaved > 0);
+  assert.equal(report.strategy, "drop");
+  assert.ok(report.tokensSaved > 0);
   assert.ok(cm.tokenCount() < before);
   assert.equal(cm.usage().compactions, 1);
 });
