@@ -343,9 +343,22 @@ async function cmdRun(args: string[]): Promise<void> {
     }
   }
 
+  // Memory: assemble relevant cross-session memories for this run and expose
+  // them to prompt templates as {{memory}}. Recalling the hits bumps their
+  // usage recency, so memories that keep proving useful rank higher.
+  const memory = new MemoryStore(memoryFile());
+  const memoryQuery = [wf.name, wf.description ?? "", ...Object.values(inputs).map((v) => String(v))].join(" ");
+  const memoryContext = memory.contextFor(memoryQuery);
+  if (memoryContext.text && !values.json) {
+    process.stdout.write(`  ◇ memory: recalled ${memoryContext.entries.length} entr${memoryContext.entries.length === 1 ? "y" : "ies"}\n`);
+  }
+  // `memory` is run-scoped context, not a user input: it is deliberately not
+  // written into checkpoints (a resumed run re-assembles it fresh).
+  const engineInputs = memoryContext.text ? { ...inputs, memory: memoryContext.text } : inputs;
+
   const engine = new Engine({
     provider,
-    inputs,
+    inputs: engineInputs,
     agents,
     hooks,
     resumeFrom,
@@ -517,8 +530,13 @@ async function cmdAgent(args: string[]): Promise<void> {
   if (!agent) die(`agent not found in configs: ${name}`);
 
   const provider = pickProvider(values.provider ?? "mock");
+  // Assemble cross-session memory into the agent's system prompt. Recalling the
+  // hits bumps their usage recency for the next search.
+  const memory = new MemoryStore(memoryFile());
+  const memoryContext = memory.contextFor(task);
+  const system = memoryContext.text ? `${agent.body}\n\n${memoryContext.text}` : agent.body;
   return provider
-    .complete({ system: agent.body, messages: [{ role: "user", content: task }], maxTokens: 1024 })
+    .complete({ system, messages: [{ role: "user", content: task }], maxTokens: 1024 })
     .then((res) => {
       // Model output is untrusted: never print an embedded credential.
       process.stdout.write(redactSecrets(res.text.trim()).text + "\n");

@@ -70,10 +70,12 @@ export class MemoryStore {
       const denom = Math.max(1, new Set([...q, ...eTokens]).size);
       const base = overlap / denom;
       const recency = e.useCount > 0 ? Math.min(0.1, e.useCount * 0.01) : 0;
-      return { e, score: base + recency };
+      return { e, base, score: base + recency };
     });
     return scored
-      .filter((s) => s.score > 0)
+      // Recency only ranks entries that actually matched; a used entry must
+      // not become a hit for every unrelated query.
+      .filter((s) => s.base > 0)
       .sort((a, b) => b.score - a.score || b.e.createdAt.localeCompare(a.e.createdAt))
       .slice(0, k)
       .map((s) => s.e);
@@ -88,6 +90,23 @@ export class MemoryStore {
       this.save();
     }
     return e;
+  }
+
+  /**
+   * Assemble prompt-ready memory context for a query: search, mark every hit
+   * as recalled (bumping its usage recency), and format a compact bullet list.
+   * Returns `text: ""` when nothing matches.
+   */
+  contextFor(query: string, k = 5): { text: string; entries: MemoryEntry[] } {
+    const entries = this.search(query, k);
+    for (const e of entries) this.recall(e.id);
+    const text = entries.length
+      ? [
+          "Relevant memory from earlier sessions (use if it applies, ignore if not):",
+          ...entries.map((e) => `- [${e.kind}] ${e.text}`),
+        ].join("\n")
+      : "";
+    return { text, entries };
   }
 
   get(id: string): MemoryEntry | undefined {

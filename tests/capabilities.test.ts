@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
 
 import { Hooks } from "../src/core/hooks.ts";
 import { PolicyEngine, guardWithPolicy } from "../src/core/policy.ts";
@@ -115,6 +116,22 @@ test("memory: stores, searches by keyword, and persists", () => {
   assert.equal(m2.all().length, 3);
   assert.ok(existsSync(file));
   assert.match(readFileSync(file, "utf8"), /Prefer TypeScript/);
+});
+
+test("memory: contextFor recalls matching entries and formats prompt context", () => {
+  const m = new MemoryStore();
+  const pref = m.add("preference", "Prefer strict TypeScript", ["typescript"]);
+  m.add("fact", "The API base URL is https://api.example.com", ["api"]);
+
+  const ctx = m.contextFor("typescript strict");
+  assert.match(ctx.text, /Relevant memory/);
+  assert.match(ctx.text, /\[preference\] Prefer strict TypeScript/);
+  assert.deepEqual(ctx.entries.map((e) => e.id), [pref.id]);
+  // Each hit is recalled, which feeds usage recency for the next search.
+  assert.equal(m.get(pref.id)?.useCount, 1);
+  assert.ok(m.get(pref.id)?.lastUsedAt);
+
+  assert.equal(m.contextFor("kubernetes helm chart").text, "");
 });
 
 test("memory: recall bumps usage counters", () => {
@@ -574,3 +591,57 @@ test("bundled config library: hooks and plugins all parse", () => {
   const hookCfgs = loadHookConfigs(join(cfgDir, "hooks"));
   assert.ok(hookCfgs.length >= 2, "expected bundled hook configs");
 });
+
+// ------------------------------------------------------ cli: run wiring ----
+
+const CLI_PATH = resolve("src/cli.ts");
+
+function runCli(cwd: string, args: string[]): { status: number | null; stdout: string; stderr: string } {
+  const res = spawnSync(process.execPath, [CLI_PATH, ...args], { cwd, encoding: "utf8" });
+  return { status: res.status, stdout: res.stdout, stderr: res.stderr };
+}
+
+/** Parse the JSON payload of a CLI run that may print notices first. */
+function jsonPayload(stdout: string): { outputs: Record<string, string> } {
+  return JSON.parse(stdout.slice(stdout.indexOf("{"))) as { outputs: Record<string, string> };
+}
+
+test("cli run: {{memory}} is filled from .anvil/memory.json and recall bumps usage", () => {
+  const dir = mkdtempSync(join(tmpdir(), "anvil-cli-mem-"));
+  mkdirSync(join(dir, ".anvil"), { recursive: true });
+  writeFileSync(
+    join(dir, ".anvil", "memory.json"),
+    JSON.stringify({
+      version: 1,
+      entries: [
+        {
+          id: "mem-1",
+          kind: "preference",
+          text: "Prefer strict TypeScript",
+          tags: ["typescript"],
+          createdAt: new Date().toISOString(),
+          useCount: 0,
+        },
+      ],
+    }),
+  );
+  const wf = join(dir, "wf.json");
+  writeFileSync(
+    wf,
+    JSON.stringify({
+      name: "typescript-helper",
+      steps: [{ id: "answer", prompt: "Summarize this memory: {{memory}}" }],
+    }),
+  );
+
+  const res = runCli(dir, ["run", wf, "--json"]);
+  assert.equal(res.status, 0, res.stderr);
+  // The memory text reached the prompt the provider saw.
+  assert.match(jsonPayload(res.stdout).outputs.answer, /Relevant memory/);
+  const saved = JSON.parse(readFileSync(join(dir, ".anvil", "memory.json"), "utf8")) as {
+    entries: Array<{ useCount: number; lastUsedAt?: string }>;
+  };
+  assert.equal(saved.entries[0].useCount, 1);
+  assert.ok(saved.entries[0].lastUsedAt);
+});
+
