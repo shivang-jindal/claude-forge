@@ -107,6 +107,17 @@ test("ui: runs a workflow in the background with progress events and provenance"
     };
     assert.equal(tail.events.length, 1);
     assert.equal(tail.eventCount, total);
+
+    // The run is recorded in the same history the CLI writes, so the history
+    // panel and `anvil status` see editor runs too.
+    const history = await (await fetch(base + "/api/runs")).json() as {
+      runs: Array<{ id: string; workflow: string; status: string; inputTokens: number; steps: Array<{ id: string }> }>;
+    };
+    assert.equal(history.runs.length, 1);
+    assert.equal(history.runs[0].workflow, "ui-run");
+    assert.equal(history.runs[0].status, "success");
+    assert.ok(history.runs[0].inputTokens > 0);
+    assert.deepEqual(history.runs[0].steps.map((s) => s.id), ["a", "b"]);
   });
 });
 
@@ -137,6 +148,11 @@ test("ui: cancel aborts a long run without losing completed steps", async () => 
     // Cancelling again is harmless and reports that nothing was running.
     const again = await post(base, "/api/cancel", { id: runId });
     assert.equal(((await again.json()) as { cancelRequested: boolean }).cancelRequested, false);
+
+    // History must record the cancellation honestly, never as success.
+    const history = await (await fetch(base + "/api/runs")).json() as { runs: Array<{ status: string }> };
+    assert.equal(history.runs.length, 1);
+    assert.equal(history.runs[0].status, "cancelled");
   });
 });
 

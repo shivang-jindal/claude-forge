@@ -16,7 +16,7 @@ import { MockProvider, makeProvider } from "../core/llm.ts";
 import { Hooks } from "../core/hooks.ts";
 import { Tracer } from "../core/trace.ts";
 import { ProvenanceCollector } from "../core/provenance.ts";
-import { Store } from "../core/store.ts";
+import { Store, type RunRecord } from "../core/store.ts";
 
 const WEB_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "web");
 
@@ -202,13 +202,49 @@ export function startUiServer(port = 7654, providerKind = "mock", root = process
             });
           },
         });
+        // Completed runs land in the same .anvil/state.json history as CLI
+        // runs, so the editor's history panel and `anvil status` both see them.
+        // History is best-effort: a failed write must not fail the run.
+        const recordRun = (record: Omit<RunRecord, "startedAt">) => {
+          try {
+            store.addRun({ ...record, startedAt: new Date(run.startedAt).toISOString() });
+          } catch {
+            /* the run result is still returned to the client */
+          }
+        };
         // Not awaited: the run continues while the client polls.
         void engine.run(wf)
           .then((result) => {
-            run.result = { ...result, provenance: provenance.get(), trace: tracer.toText() };
+            const prov = provenance.get();
+            run.result = { ...result, provenance: prov, trace: tracer.toText() };
+            recordRun({
+              id: prov?.runId ?? run.id,
+              workflow: result.workflow,
+              status: result.status,
+              durationMs: result.durationMs,
+              inputTokens: result.totalInputTokens,
+              outputTokens: result.totalOutputTokens,
+              costUsd: result.totalCostUsd,
+              steps: result.steps.map((s) => ({
+                id: s.id,
+                status: s.status,
+                attempts: s.attempts,
+                durationMs: s.durationMs,
+              })),
+            });
           })
           .catch((err) => {
             run.error = err instanceof Error ? err.message : String(err);
+            recordRun({
+              id: run.id,
+              workflow: wf.name,
+              status: "failed",
+              durationMs: Date.now() - run.startedAt,
+              inputTokens: 0,
+              outputTokens: 0,
+              costUsd: 0,
+              steps: [],
+            });
           })
           .finally(() => {
             run.status = "done";

@@ -39,7 +39,7 @@ Run state lives in `.anvil/` in the working project and is excluded from version
 - Policy checks and the permissions API provide deny/approval decisions, but this is not an operating-system sandbox. Hooks, custom executors, and test-command graders run with the current user's permissions. Approval-gated operations are blocked when no approval path is provided.
 - Worktree helpers create and clean Git worktrees, but they do not isolate CPU, memory, network access, or credentials.
 - Checkpointing is explicit. A process crash between steps can leave a run incomplete; users must resume from a compatible saved checkpoint. The engine does not promise exactly-once execution for external side effects.
-- The editor starts runs in the background and polls their progress events; it can cancel a run cooperatively. Run records are in-memory: restarting the server forgets in-flight runs, and cancellation stops the run between steps, not inside one.
+- The editor starts runs in the background and polls their progress events; it can cancel a run cooperatively. In-flight run records are in-memory: restarting the server forgets them (finished runs are persisted to `.anvil/state.json`), and cancellation stops the run between steps, not inside one.
 - Provider calls and any network transfer depend on the configured adapter and user credentials. Mock mode is offline.
 
 These limits are part of the current release status; see [RELEASE.md](./RELEASE.md).

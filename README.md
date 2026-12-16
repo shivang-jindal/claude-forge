@@ -364,7 +364,9 @@ real billed amount (none currently do); see [BENCHMARKS.md](./BENCHMARKS.md).
 ### 🛠️ Visual builder and permissions
 
 A zero-dependency editor runs on loopback and saves ordinary workflow JSON that
-the CLI can execute unchanged:
+the CLI can execute unchanged. Runs started from the editor are written to the
+same `.anvil/state.json` history as CLI runs, so `anvil status` and the editor's
+history panel see both:
 
 ```bash
 node src/cli.ts ui --port 7654     # http://127.0.0.1:7654, Ctrl-C to stop

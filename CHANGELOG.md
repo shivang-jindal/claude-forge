@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The scheduler could starve the event loop on long runs, delaying cancel and poll
   requests; it now yields periodically.
 - A corrupt benchmark report made the editor's benchmark endpoint fail; it is skipped.
+- Runs started in the visual builder were never persisted, so they vanished from
+  the history panel and `anvil status`. Completed (and cancelled or failed) editor
+  runs are now recorded in the same `.anvil/state.json` history as CLI runs.
 - Loading a workflow did not sync description/concurrency/budget into the editor form.
 - `scripts/verify-package.mjs` failed on a fresh clone because `.anvil/` did not exist.
 - `ContextManager.maybeCompact()` returned a `Promise` cast to `CompactionReport | null`, so a
