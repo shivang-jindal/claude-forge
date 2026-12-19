@@ -66,6 +66,22 @@ test("OllamaProvider parses message + counts and is free", async () => {
   assert.ok(calls[0].url.startsWith("http://localhost:11434/api/chat"));
 });
 
+test("HTTP providers forward the request's abort signal to fetch", async () => {
+  const { fn, calls } = fakeFetch({
+    choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+    usage: { prompt_tokens: 1, completion_tokens: 1 },
+  });
+  const controller = new AbortController();
+  const p = new OpenAIProvider("k", "m", { fetchFn: fn });
+  await p.complete({ messages: [{ role: "user", content: "x" }], signal: controller.signal });
+  assert.equal(calls[0].init?.signal, controller.signal);
+
+  // Without a signal nothing is sent (fetch keeps its default behaviour).
+  const plain = fakeFetch({ message: { content: "ok" }, prompt_eval_count: 1, eval_count: 1 });
+  await new OllamaProvider({ fetchFn: plain.fn }).complete({ messages: [{ role: "user", content: "x" }] });
+  assert.equal(plain.calls[0].init?.signal, undefined);
+});
+
 test("HTTP providers throw on non-2xx responses", async () => {
   const { fn } = fakeFetch({ error: "bad key" }, 401);
   const p = new OpenAIProvider("bad", "gpt-4o-mini", { fetchFn: fn });

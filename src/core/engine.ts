@@ -39,6 +39,12 @@ export interface StepContext {
   /** Run-level inputs/vars. */
   inputs: Record<string, unknown>;
   attempt: number;
+  /**
+   * Aborts when the run is cancelled or this step hits its timeout. Long
+   * running executors should watch it and stop early instead of burning work
+   * whose result will be discarded.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -85,6 +91,12 @@ export interface StepDef {
   when?: (ctx: StepContext) => boolean;
   /** After success, choose the single dependent to unblock (exclusive branch). */
   route?: (output: string, ctx: StepContext) => string | null;
+  /**
+   * A failure of this step is recorded but does not block its dependents.
+   * Use for best-effort work (notifications, reports) that must not sink the
+   * rest of the workflow. The run status still reflects the failure.
+   */
+  continueOnError?: boolean;
 }
 
 export interface WorkflowDef {
@@ -254,7 +266,7 @@ export class Engine {
     }
 
     const inflight = new Map<string, Promise<void>>();
-    let runFailed = false;
+    const stepById = new Map(wf.steps.map((s) => [s.id, s] as const));
     const runId = `run-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
 
     this.opts.provenance?.begin({
@@ -303,9 +315,6 @@ export class Engine {
             outputTokens: result.outputTokens ?? 0,
             costUsd: result.costUsd ?? 0,
           });
-          if (result.status === "failed" || result.status === "timeout") {
-            runFailed = true;
-          }
           // Branch routing: pick exactly one dependent to unblock.
           if (result.status === "success" && step.route) {
             const target = step.route(result.output, ctxOf(step, 0));
@@ -322,7 +331,6 @@ export class Engine {
           st.status = "failed";
           st.error = err instanceof Error ? err.message : String(err);
           inflight.delete(step.id);
-          runFailed = true;
           resolveDependents(step.id);
         });
       inflight.set(step.id, p);
@@ -351,11 +359,18 @@ export class Engine {
         const unres = unresolved.get(step.id)!;
         if (unres.size > 0) continue;
 
-        // All deps finished. Decide: run, skip (upstream skipped/failed), or gate.
+        // All deps finished. Decide: run, skip (upstream failed/skipped), or gate.
         const depStatuses = (step.needs ?? []).map((d) => state.get(d)?.status);
-        if (runFailed && depStatuses.some((s) => s === "failed")) {
+        // A failed or timed-out dependency blocks unless it opted into
+        // `continueOnError` (best-effort steps must not sink the graph).
+        const blockingDep = (step.needs ?? []).find((d) => {
+          const depStatus = state.get(d)?.status;
+          if (depStatus !== "failed" && depStatus !== "timeout") return false;
+          return !stepById.get(d)?.continueOnError;
+        });
+        if (blockingDep) {
           started.add(step.id);
-          skipStep(step.id, "upstream failed");
+          skipStep(step.id, `upstream ${state.get(blockingDep)?.status ?? "failed"}`);
           continue;
         }
         if (depStatuses.some((s) => s === "skipped")) {
@@ -509,9 +524,22 @@ export class Engine {
           throw err;
         }
       }
+      const attemptCtl = attemptSignal(step.timeoutMs);
       try {
-        const output = await this.invokeTool(step, ctxForAttempt(attempt), wf, emit, runId);
+        const output = await this.invokeTool(
+          step,
+          { ...ctxForAttempt(attempt), signal: attemptCtl.signal },
+          wf,
+          emit,
+          runId,
+        );
         st.output = output.text;
+        // A step that honours ctx.signal may return cleanly right as the
+        // deadline fires. The deadline still passed, so the result is a
+        // timeout, not a success.
+        if (attemptCtl.timedOut()) {
+          throw new TimeoutError(`Step '${step.id}' timed out after ${step.timeoutMs}ms`);
+        }
         st.status = "success";
         st.inputTokens = output.inputTokens;
         st.outputTokens = output.outputTokens;
@@ -550,16 +578,18 @@ export class Engine {
           emit({ type: "step:skip", stepId: step.id, message: lastError });
           return st;
         }
-        if (err instanceof TimeoutError) {
+        // The step's own deadline fired: either withTimeout rejected, or the
+        // executor honoured ctx.signal and rejected with its abort error.
+        if (err instanceof TimeoutError || attemptCtl.timedOut()) {
           st.status = "timeout";
-          st.error = lastError;
+          st.error = err instanceof TimeoutError ? lastError : `Step '${step.id}' timed out after ${step.timeoutMs}ms`;
           st.durationMs = Date.now() - t0;
           emit({ type: "step:end", stepId: step.id, status: "timeout", ms: st.durationMs });
           await this.opts.hooks?.trigger({
             phase: "step:end",
             runId,
             stepId: step.id,
-            data: { status: "timeout", error: lastError },
+            data: { status: "timeout", error: st.error },
           });
           return st;
         }
@@ -567,6 +597,8 @@ export class Engine {
         // (e.g. a 401 auth failure). Stop immediately in that case.
         const shouldRetry = policyFromRetries(retries, step.retryPolicy).shouldRetry;
         if (shouldRetry && !shouldRetry(err)) break;
+      } finally {
+        attemptCtl.dispose();
       }
     }
 
@@ -680,7 +712,7 @@ export class Engine {
         });
         // Inject the named agent's instructions as the system prompt, if provided.
         const system = step.agent ? this.opts.agents?.[step.agent] : undefined;
-        const text = await cm.complete(prompt, system ? { system } : {});
+        const text = await cm.complete(prompt, { system, signal: ctx.signal });
         this.opts.breaker?.recordSuccess();
         const u = cm.usage();
         return { text, inputTokens: u.inputTokens, outputTokens: u.outputTokens, costUsd: u.costUsd, promptHash, inputHash };
@@ -724,4 +756,31 @@ function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> 
       },
     );
   });
+}
+
+/**
+ * The per-attempt abort signal handed to step executors as `ctx.signal`. It
+ * fires when the step's own `timeoutMs` deadline passes, so long-running work
+ * (and provider HTTP calls) can stop instead of running invisibly after the
+ * engine has already given up on it. Without a timeout it is undefined.
+ */
+function attemptSignal(timeoutMs?: number): {
+  signal?: AbortSignal;
+  timedOut: () => boolean;
+  dispose: () => void;
+} {
+  if (!timeoutMs) return { signal: undefined, timedOut: () => false, dispose: () => {} };
+  const controller = new AbortController();
+  let fired = false;
+  const timer = setTimeout(() => {
+    fired = true;
+    controller.abort(new Error(`step timed out after ${timeoutMs}ms`));
+  }, timeoutMs);
+  // Never keep the process alive just for a deadline timer.
+  timer.unref?.();
+  return {
+    signal: controller.signal,
+    timedOut: () => fired,
+    dispose: () => clearTimeout(timer),
+  };
 }

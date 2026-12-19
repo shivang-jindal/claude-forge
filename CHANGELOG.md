@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`ctx.signal` for step executors** (`src/core/engine.ts`, `src/core/llm.ts`) - a step's
+  `timeoutMs` deadline is now an `AbortSignal` handed to `run()`/`prompt()` functions, and
+  provider HTTP calls (`AnthropicProvider`, `OpenAIProvider`, `OllamaProvider`) forward it
+  to `fetch`. Work that honours it stops at the deadline instead of running invisibly after
+  the engine has given up on it. A step that returns right as the deadline fires is still
+  reported as `timeout`, not success.
+- **`continueOnError` step option** - a best-effort step (notification, report) can fail
+  without blocking its dependents. The failure is still recorded, and the run status stays
+  honest (`partial`/`failed`).
+
+### Fixed
+
+- **A timed-out step no longer lets its dependents run.** Timeout is a terminal failure, but
+  the scheduler only blocked dependents of `failed` steps, so downstream steps ran with an
+  empty upstream output. They are now skipped with `upstream timeout`.
+- **`CircuitBreaker` half-open state admitted unlimited concurrent probes.** The comment
+  promised "exactly one trial"; now the first `allow()` claims the probe and further calls
+  are refused until `recordSuccess`/`recordFailure` resolves it.
+
 - **Visual builder progress and cancellation** (`src/web/server.ts`, `web/app.js`) - runs
   start in the background, the editor polls progress events, and Cancel aborts the run
   cooperatively. Unfinished steps are recorded as skipped with a reason, never lost.

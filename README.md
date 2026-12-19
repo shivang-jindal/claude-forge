@@ -508,6 +508,30 @@ immediately instead of burning five attempts:
 }
 ```
 
+### ⏱ Deadlines that actually stop work, and best-effort steps
+
+A step deadline used to be advisory: the engine stopped *waiting* at
+`timeoutMs`, but the work kept running invisibly. Now the deadline is handed to
+the step as `ctx.signal`, an `AbortSignal` that fires when it expires, and
+provider HTTP calls receive it too, so a slow request is aborted instead of
+left burning tokens:
+
+```ts
+{ id: "long-task", timeoutMs: 30_000, run: (ctx) =>
+    doWork({ signal: ctx.signal }) }   // stop early when it aborts
+```
+
+A timed-out step also blocks its dependents (they are skipped with
+`upstream timeout` instead of running on empty output). When a failure should
+*not* block the rest of the graph, mark the step `continueOnError`:
+
+```ts
+{ id: "notify", continueOnError: true, run: () => postReport() }
+```
+
+The failure is still recorded and the run status stays honest (`partial`), but
+dependents run.
+
 ### ✅ Validate a workflow before you run it
 
 ```bash

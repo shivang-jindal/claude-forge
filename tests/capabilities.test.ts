@@ -174,6 +174,23 @@ test("ratelimit: circuit breaker opens, then half-opens after reset", () => {
   assert.equal(cb.state, "closed");
 });
 
+test("ratelimit: half-open admits exactly one probe until it resolves", () => {
+  let now = 0;
+  const cb = new CircuitBreaker(1, 1000, () => now);
+  cb.recordFailure(); // open
+  now = 1500; // half-open
+  assert.equal(cb.allow(), true, "the probe is admitted");
+  assert.equal(cb.allow(), false, "no second probe while the first is in flight");
+  cb.recordFailure(); // probe failed -> reopen
+  assert.equal(cb.state, "open");
+  assert.equal(cb.allow(), false);
+  now = 3000; // half-open again
+  assert.equal(cb.allow(), true);
+  cb.recordSuccess(); // probe succeeded -> closed
+  assert.equal(cb.state, "closed");
+  assert.equal(cb.allow(), true);
+});
+
 // ----------------------------------------------------------- checkpoint ----
 
 test("checkpoint: saves, loads and finds the latest for a workflow", () => {

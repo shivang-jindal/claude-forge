@@ -198,3 +198,70 @@ test("engine injects the named agent's system prompt into the provider call", as
   assert.equal(res.status, "success");
   assert.deepEqual(captured, ["You are a reviewer.", undefined]);
 });
+
+test("a timed-out step blocks its dependents instead of running them on empty output", async () => {
+  const ran: string[] = [];
+  const res = await new Engine().run({
+    name: "timeout-cascade",
+    steps: [
+      { id: "slow", timeoutMs: 20, run: () => new Promise((r) => setTimeout(() => r("late"), 100)) },
+      { id: "child", needs: ["slow"], run: () => { ran.push("child"); return "c"; } },
+      { id: "grandchild", needs: ["child"], run: () => { ran.push("grandchild"); return "g"; } },
+    ],
+  });
+  assert.equal(res.steps.find((s) => s.id === "slow")!.status, "timeout");
+  assert.equal(res.steps.find((s) => s.id === "child")!.status, "skipped");
+  assert.match(res.steps.find((s) => s.id === "child")!.error ?? "", /upstream timeout/);
+  assert.equal(res.steps.find((s) => s.id === "grandchild")!.status, "skipped");
+  assert.deepEqual(ran, []);
+  assert.equal(res.status, "failed");
+});
+
+test("ctx.signal aborts when the step's deadline passes, and the step reports timeout", async () => {
+  let signal: AbortSignal | undefined;
+  const res = await new Engine().run({
+    name: "signal-timeout",
+    steps: [
+      {
+        id: "watch",
+        timeoutMs: 25,
+        run: (ctx) =>
+          new Promise<string>((resolve) => {
+            signal = ctx.signal;
+            assert.ok(ctx.signal, "ctx.signal must be provided when timeoutMs is set");
+            ctx.signal!.addEventListener("abort", () => resolve("stopped early"), { once: true });
+          }),
+      },
+    ],
+  });
+  assert.equal(res.steps[0].status, "timeout");
+  assert.equal(signal?.aborted, true);
+});
+
+test("continueOnError records the failure but lets dependents run", async () => {
+  const ran: string[] = [];
+  const res = await new Engine().run({
+    name: "continue",
+    steps: [
+      { id: "best-effort", continueOnError: true, run: () => { throw new Error("report failed"); } },
+      { id: "after", needs: ["best-effort"], run: () => { ran.push("after"); return "a"; } },
+    ],
+  });
+  assert.equal(res.steps.find((s) => s.id === "best-effort")!.status, "failed");
+  assert.equal(res.steps.find((s) => s.id === "after")!.status, "success");
+  assert.deepEqual(ran, ["after"]);
+  // Honest status: a failed step still shows up in the run outcome.
+  assert.equal(res.status, "partial");
+});
+
+test("a failed step without continueOnError still blocks its dependents", async () => {
+  const res = await new Engine().run({
+    name: "block",
+    steps: [
+      { id: "boom", run: () => { throw new Error("boom"); } },
+      { id: "after", needs: ["boom"], run: () => "a" },
+    ],
+  });
+  assert.equal(res.steps.find((s) => s.id === "after")!.status, "skipped");
+  assert.match(res.steps.find((s) => s.id === "after")!.error ?? "", /upstream failed/);
+});

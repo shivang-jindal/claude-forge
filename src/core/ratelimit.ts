@@ -66,6 +66,8 @@ export class CircuitBreaker {
   private failures = 0;
   private currentState: CircuitState = "closed";
   private openedAt = 0;
+  /** True while the single half-open probe is in flight. */
+  private probeInFlight = false;
   private readonly failureThreshold: number;
   private readonly resetMs: number;
   private readonly now: () => number;
@@ -84,22 +86,28 @@ export class CircuitBreaker {
     return this.currentState;
   }
 
-  /** May a call proceed right now? */
+  /** May a call proceed right now? In half-open exactly one probe is admitted. */
   allow(): boolean {
     const s = this.state;
     if (s === "closed") return true;
-    if (s === "half-open") return true; // let exactly one trial through
+    if (s === "half-open") {
+      if (this.probeInFlight) return false;
+      this.probeInFlight = true;
+      return true;
+    }
     return false; // open
   }
 
   recordSuccess(): void {
     this.failures = 0;
+    this.probeInFlight = false;
     this.currentState = "closed";
   }
 
   recordFailure(): void {
     this.failures += 1;
     const s = this.state;
+    this.probeInFlight = false;
     if (s === "half-open") {
       // Trial failed — reopen.
       this.currentState = "open";

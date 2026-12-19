@@ -21,6 +21,8 @@ export interface CompleteRequest {
   maxTokens?: number;
   temperature?: number;
   model?: string;
+  /** Aborts the underlying HTTP request (step timeout / caller cancel). */
+  signal?: AbortSignal;
 }
 
 export interface CompleteResponse {
@@ -91,6 +93,7 @@ export class AnthropicProvider implements LLMProvider {
         "anthropic-version": "2023-06-01",
       },
       body: JSON.stringify(body),
+      signal: req.signal,
     });
 
     if (!res.ok) {
@@ -157,6 +160,7 @@ export class OpenAIProvider implements LLMProvider {
         authorization: `Bearer ${this.apiKey}`,
       },
       body: JSON.stringify(body),
+      signal: req.signal,
     });
 
     if (!res.ok) {
@@ -215,6 +219,7 @@ export class OllamaProvider implements LLMProvider {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
+      signal: req.signal,
     });
 
     if (!res.ok) {
